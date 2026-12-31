@@ -17,10 +17,10 @@ static const char *names[OPS]={"gemm","element","norm","strided","mean","embeddi
 typedef struct {
  VkInstance inst;VkPhysicalDevice phys;VkDevice dev;VkQueue queue;uint32_t family;
  VkBuffer buf;VkDeviceMemory mem;float *map;uint32_t words;VkPhysicalDeviceProperties props;
- VkDescriptorSetLayout dsl;VkDescriptorPool dp;VkDescriptorSet ds;VkPipelineLayout pl;VkPipeline pipe[OPS];
+ VkDescriptorSetLayout dsl;VkDescriptorPool dp;VkDescriptorSet ds;VkPipelineLayout pl;VkPipeline pipe[OPS],element_pipe[8],normrow_pipe[3][4];
  VkCommandPool pool;VkCommandBuffer cmd;VkFence fence;VkQueryPool query;
- uint32_t query_bits,nops,opids[MAX_DISPATCH];int recording,failed;
- double optimes[OPS];uint64_t opcounts[OPS];double gpu_sec,submit_sec;SharedQpu*qpu;int external;
+ uint32_t query_bits,nops,opids[MAX_DISPATCH],subids[MAX_DISPATCH];int recording,failed;
+ double optimes[OPS],elementtimes[8],normtimes[3];uint64_t opcounts[OPS],elementcounts[8],normcounts[3];double gpu_sec,submit_sec;SharedQpu*qpu;int external;
 } Ctx;
 static _Thread_local char last[256];
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
@@ -35,6 +35,8 @@ static void destroy(Ctx*c){
   if(c->fence)vkDestroyFence(c->dev,c->fence,NULL);
   if(c->pool)vkDestroyCommandPool(c->dev,c->pool,NULL);
   for(int i=0;i<OPS;i++)if(c->pipe[i])vkDestroyPipeline(c->dev,c->pipe[i],NULL);
+  for(int i=0;i<8;i++)if(c->element_pipe[i])vkDestroyPipeline(c->dev,c->element_pipe[i],NULL);
+  for(int i=0;i<3;i++)for(int j=0;j<4;j++)if(c->normrow_pipe[i][j])vkDestroyPipeline(c->dev,c->normrow_pipe[i][j],NULL);
   if(c->pl)vkDestroyPipelineLayout(c->dev,c->pl,NULL);
   if(c->dp)vkDestroyDescriptorPool(c->dev,c->dp,NULL);
   if(c->dsl)vkDestroyDescriptorSetLayout(c->dev,c->dsl,NULL);
@@ -46,7 +48,7 @@ static void destroy(Ctx*c){
  if(c->inst)vkDestroyInstance(c->inst,NULL);
  free(c);
 }
-static VkResult load_pipeline(Ctx*c,const char*dir,int i){
+static VkResult load_pipeline(Ctx*c,const char*dir,int i,VkPipeline*out,int special,int mode2){
  char file[PATH_MAX];if(snprintf(file,sizeof file,"%s/%s.spv",dir,names[i])>=(int)sizeof file)return VK_ERROR_INITIALIZATION_FAILED;
  FILE*f=fopen(file,"rb");if(!f)return VK_ERROR_INITIALIZATION_FAILED;
  fseek(f,0,SEEK_END);long bytes=ftell(f);rewind(f);
@@ -57,7 +59,8 @@ static VkResult load_pipeline(Ctx*c,const char*dir,int i){
  VkResult r=vkCreateShaderModule(c->dev,&si,NULL,&module);free(code);if(r)return r;
  VkComputePipelineCreateInfo ci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
   .stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=module,.pName="main"},.layout=c->pl};
- r=vkCreateComputePipelines(c->dev,VK_NULL_HANDLE,1,&ci,NULL,&c->pipe[i]);vkDestroyShaderModule(c->dev,module,NULL);return r;
+ VkSpecializationMapEntry entries[2]={{.constantID=0,.offset=0,.size=sizeof(uint32_t)},{.constantID=1,.offset=sizeof(uint32_t),.size=sizeof(uint32_t)}};uint32_t modes[2]={(uint32_t)special,(uint32_t)mode2};VkSpecializationInfo spec={.mapEntryCount=mode2>=0?2:1,.pMapEntries=entries,.dataSize=(mode2>=0?2:1)*sizeof(uint32_t),.pData=modes};if(special>=0)ci.stage.pSpecializationInfo=&spec;
+ r=vkCreateComputePipelines(c->dev,VK_NULL_HANDLE,1,&ci,NULL,out);vkDestroyShaderModule(c->dev,module,NULL);return r;
 }
 #define CK(msg,expr) do{VkResult r=(expr);if(r!=VK_SUCCESS){fail(msg,r);goto bad;}}while(0)
 static int create(const char*dir,uint32_t mib,int shared,void**out){
@@ -112,7 +115,9 @@ static int create(const char*dir,uint32_t mib,int shared,void**out){
  VkDescriptorSetAllocateInfo da={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,.descriptorPool=c->dp,.descriptorSetCount=1,.pSetLayouts=&c->dsl};CK("descriptor set",vkAllocateDescriptorSets(c->dev,&da,&c->ds));
  VkDescriptorBufferInfo db={.buffer=c->buf,.offset=0,.range=bytes};VkWriteDescriptorSet wd={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=c->ds,.dstBinding=0,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&db};vkUpdateDescriptorSets(c->dev,1,&wd,0,NULL);
  VkPushConstantRange range={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.size=64};VkPipelineLayoutCreateInfo li={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&c->dsl,.pushConstantRangeCount=1,.pPushConstantRanges=&range};CK("pipeline layout",vkCreatePipelineLayout(c->dev,&li,NULL,&c->pl));
- for(int i=0;i<OPS;i++){VkResult r=load_pipeline(c,dir,i);if(r){fail(names[i],r);goto bad;}}
+ for(int i=0;i<OPS;i++){VkResult r=load_pipeline(c,dir,i,&c->pipe[i],-1,-1);if(r){fail(names[i],r);goto bad;}}
+ for(int i=0;i<8;i++){VkResult r=load_pipeline(c,dir,1,&c->element_pipe[i],i,-1);if(r){fail("element specialization",r);goto bad;}}
+ for(int i=0;i<3;i++)for(int j=0;j<4;j++){VkResult r=load_pipeline(c,dir,6,&c->normrow_pipe[i][j],i,j);if(r){fail("normrow specialization",r);goto bad;}}
  VkCommandPoolCreateInfo pi={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,.queueFamilyIndex=c->family};CK("command pool",vkCreateCommandPool(c->dev,&pi,NULL,&c->pool));
  VkCommandBufferAllocateInfo ca={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool=c->pool,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};CK("command buffer",vkAllocateCommandBuffers(c->dev,&ca,&c->cmd));
  VkFenceCreateInfo fi={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};CK("fence",vkCreateFence(c->dev,&fi,NULL,&c->fence));
@@ -190,9 +195,9 @@ static int valid_dispatch(Ctx*c,uint32_t op,const uint32_t*p,uint32_t x,uint32_t
 int ll_rv_dispatch(void*ctx,uint32_t op,const uint32_t*p,uint32_t x,uint32_t y,uint32_t z){
  Ctx*c=ctx;if(!c||!c->recording||c->failed||op>=OPS||!p||!x||!y||!z||c->nops>=MAX_DISPATCH||x>c->props.limits.maxComputeWorkGroupCount[0]||y>c->props.limits.maxComputeWorkGroupCount[1]||z>c->props.limits.maxComputeWorkGroupCount[2])return fail("dispatch bounds/state",VK_ERROR_UNKNOWN);
  if(!valid_dispatch(c,op,p,x,y,z))return fail("dispatch tensor bounds",VK_ERROR_UNKNOWN);
- vkCmdBindPipeline(c->cmd,VK_PIPELINE_BIND_POINT_COMPUTE,c->pipe[op]);vkCmdPushConstants(c->cmd,c->pl,VK_SHADER_STAGE_COMPUTE_BIT,0,64,p);vkCmdDispatch(c->cmd,x,y,z);
+ vkCmdBindPipeline(c->cmd,VK_PIPELINE_BIND_POINT_COMPUTE,op==1?c->element_pipe[p[4]]:op==6?c->normrow_pipe[p[5]][p[8]]:c->pipe[op]);vkCmdPushConstants(c->cmd,c->pl,VK_SHADER_STAGE_COMPUTE_BIT,0,64,p);vkCmdDispatch(c->cmd,x,y,z);
  barrier(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
- c->opids[c->nops++]=op;if(c->query)vkCmdWriteTimestamp(c->cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,c->query,c->nops);return 0;
+ c->subids[c->nops]=op==1?p[4]:((op==2||op==6)?p[5]:0);c->opids[c->nops++]=op;if(c->query)vkCmdWriteTimestamp(c->cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,c->query,c->nops);return 0;
 }
 static int end(Ctx*c,int external){
  if(!c||!c->recording||c->failed)return fail("arena end state",VK_ERROR_UNKNOWN);
@@ -203,8 +208,8 @@ static int end(Ctx*c,int external){
  double start=now();r=vkQueueSubmit(c->queue,1,&s,c->fence);if(r){c->failed=1;return fail("queue submit",r);}
  r=vkWaitForFences(c->dev,1,&c->fence,VK_TRUE,120000000000ULL);c->submit_sec+=now()-start;if(r){c->failed=1;return fail("fence wait",r);}
  if(c->query){uint64_t stamps[MAX_DISPATCH+1];r=vkGetQueryPoolResults(c->dev,c->query,0,c->nops+1,(c->nops+1)*sizeof(uint64_t),stamps,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT);
-  if(!r){uint64_t mask=c->query_bits>=64?UINT64_MAX:((1ULL<<c->query_bits)-1);for(uint32_t i=0;i<c->nops;i++){double t=(double)((stamps[i+1]-stamps[i])&mask)*c->props.limits.timestampPeriod*1e-9;c->optimes[c->opids[i]]+=t;c->gpu_sec+=t;}}}
- for(uint32_t i=0;i<c->nops;i++)c->opcounts[c->opids[i]]++;
+  if(!r){uint64_t mask=c->query_bits>=64?UINT64_MAX:((1ULL<<c->query_bits)-1);for(uint32_t i=0;i<c->nops;i++){double t=(double)((stamps[i+1]-stamps[i])&mask)*c->props.limits.timestampPeriod*1e-9;c->optimes[c->opids[i]]+=t;if(c->opids[i]==1)c->elementtimes[c->subids[i]]+=t;else if(c->opids[i]==2||c->opids[i]==6)c->normtimes[c->subids[i]]+=t;c->gpu_sec+=t;}}}
+ for(uint32_t i=0;i<c->nops;i++){c->opcounts[c->opids[i]]++;if(c->opids[i]==1)c->elementcounts[c->subids[i]]++;else if(c->opids[i]==2||c->opids[i]==6)c->normcounts[c->subids[i]]++;}
  c->external=external;return 0;
 }
 int ll_rv_end(void*ctx){return end(ctx,0);}
@@ -222,7 +227,7 @@ int ll_rv_qpu_gemm(void*ctx,uint32_t a,uint32_t b,uint32_t out,uint32_t m,uint32
  if(ll_sq_gemm(c->qpu,a,b,out,m,k,n)){snprintf(last,sizeof last,"%s",ll_sq_error());c->failed=1;return -1;}
  return ll_rv_begin(c);
 }
-void ll_rv_profile(void*ctx){Ctx*c=ctx;if(!c)return;for(int i=0;i<OPS;i++)printf("RV_OP %s calls=%llu gpu=%.6f\n",names[i],(unsigned long long)c->opcounts[i],c->optimes[i]);printf("RV_TOTAL gpu=%.6f submit_wait=%.6f\n",c->gpu_sec,c->submit_sec);if(c->qpu)ll_sq_profile(c->qpu);fflush(stdout);}
+void ll_rv_profile(void*ctx){Ctx*c=ctx;if(!c)return;for(int i=0;i<OPS;i++)printf("RV_OP %s calls=%llu gpu=%.6f\n",names[i],(unsigned long long)c->opcounts[i],c->optimes[i]);for(int i=0;i<8;i++)printf("RV_ELEMENT %d calls=%llu gpu=%.6f\n",i,(unsigned long long)c->elementcounts[i],c->elementtimes[i]);for(int i=0;i<3;i++)printf("RV_NORM %d calls=%llu gpu=%.6f\n",i,(unsigned long long)c->normcounts[i],c->normtimes[i]);printf("RV_TOTAL gpu=%.6f submit_wait=%.6f\n",c->gpu_sec,c->submit_sec);if(c->qpu)ll_sq_profile(c->qpu);fflush(stdout);}
 
 int ll_rv_qpu_gemm_batch(void*ctx,uint32_t a,uint32_t b,uint32_t out,uint32_t m,uint32_t k,uint32_t n,uint32_t batch){
  Ctx*c=ctx;if(!c||!c->qpu||!c->recording||c->failed)return fail("shared batched QPU state",VK_ERROR_UNKNOWN);

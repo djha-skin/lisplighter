@@ -2,19 +2,22 @@
 // One invocation per row; avoids inter-lane workgroup reductions.
 // Particularly useful for short RMSNorm and attention rows on V3D.
 layout(local_size_x=64) in;
+layout(constant_id=0) const uint special_kind=3u;
+layout(constant_id=1) const uint special_mode=4u;
 layout(set=0,binding=0,std430) buffer Arena {float d[];};
 layout(push_constant) uniform P {uint p[16];};
 void put(uint dst,uint step,uint secondary,uint j,float v){
  d[dst+j*step]=v;
- if(p[8]==3)d[secondary+j*16u]=v;
+ if((special_mode==4u?p[8]:special_mode)==3u)d[secondary+j*16u]=v;
 }
 void main(){
  uint row=gl_GlobalInvocationID.x;if(row>=p[7])return;
- uint a=p[0]+row*p[4],g=p[1],b=p[2],c=p[3],cols=p[4],op=p[5];
+ uint a=p[0]+row*p[4],g=p[1],b=p[2],c=p[3],cols=p[4],op=special_kind==3u?p[5]:special_kind;
+ uint mode=special_mode==4u?p[8]:special_mode;
  uint dst=c+row*cols,step=1,secondary=0;
- if(p[8]==1){dst=c+(row/16)*cols*16+row%16;step=16;}
- else if(p[8]==2){uint block=p[10];dst=c+(row/block)*block*cols+row%block;step=block;}
- else if(p[8]==3){secondary=p[9]+(row/16)*cols*16+row%16;}
+ if(mode==1){dst=c+(row/16)*cols*16+row%16;step=16;}
+ else if(mode==2){uint block=p[10];dst=c+(row/block)*block*cols+row%block;step=block;}
+ else if(mode==3){secondary=p[9]+(row/16)*cols*16+row%16;}
  float sum=0.0,mean=0.0,inv=0.0;
  if(op==2){
   float mx=-3.402823466e38;

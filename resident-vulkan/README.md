@@ -127,3 +127,16 @@ normalization checks passed; actual 128-board Pawn batches 4.000/3.980s
 occupancy, max 3.53e-5 policy logit and 5.01e-6 value logit reference
 difference, no throttle. The interleaved Q/K normalization and fused
 scale/bias softmax prototypes were performance-neutral and not retained.
+
+### Vulkan specialization constants and sub-operation profiling
+The resident backend builds specialized element pipelines for each of the
+eight operations and row-normalization pipelines for each operation/layout
+pair. Vulkan's compile-time constants remove the inactive code paths,
+while the existing general validation and arbitrary widths remain.
+The new profile prints individual element and normalization costs.
+Independent `element-smoke.py` validates all eight operations, odd/even
+dimensions and packed outputs; all 108 normalization controls pass.
+On a full 128-board Pawn batch, element time 1.081s -> 0.672s and
+row normalization 0.789s -> 0.591s, latency 3.976 -> 3.372/3.368s
+(38 boards/s). 384-visit real search 12.108s, same e2e4 and batch
+occupancy, reference errors unchanged and no thermal throttle.
