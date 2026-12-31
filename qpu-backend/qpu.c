@@ -59,15 +59,21 @@ int ll_qpu_create(const char *kernel_path, void **result){
 void ll_qpu_destroy(void *ctx){cleanup(ctx);}
 int ll_qpu_sgemm(void *ctx,const float *a,size_t al,const float*b,size_t bl,float*c,size_t cl,uint32_t m,uint32_t k,uint32_t n){
  struct qpu*q=ctx;
- if(!q||q->failed||!a||!b||!c||m==0||k==0||n==0||m%32||n%64||m>4096||k>4096||n>4096||
+ if(!q||q->failed||!a||!b||!c||m==0||k==0||n==0||!((m<=16 && n%128==0) || (m%32==0 && n%64==0))||m>4096||k>4096||n>4096||
     al!=(size_t)m*k||bl!=(size_t)k*n||cl!=(size_t)m*n){errno=EINVAL;return fail("unsupported QPU matrix size");}
- size_t ao=align4k(q->code_size),bo=align4k(ao+al*4),co=align4k(bo+bl*4),po=align4k(co+cl*4),uo=po+8*11*4;
+ // The verified microkernel handles 16-row x 16-column tiles.
+ // Map skinny matrices to a single 16-row panel (zero pad) and split
+ // eight column partitions instead of 2 row x 4 column partitions.
+ uint32_t pm=m<=16?16:m, rowparts=m<=16?1:2, colparts=8/rowparts;
+ size_t pal=(size_t)pm*k,pcl=(size_t)pm*n;
+ size_t ao=align4k(q->code_size),bo=align4k(ao+pal*4),co=align4k(bo+bl*4),po=align4k(co+pcl*4),uo=po+8*11*4;
  if(uo+8>q->size){errno=ENOMEM;return fail("QPU workspace size");}
- memcpy(q->map+ao,a,al*4);memcpy(q->map+bo,b,bl*4);memset(q->map+co,0,cl*4);
+ memcpy(q->map+ao,a,al*4);memset(q->map+ao+al*4,0,(pal-al)*4);
+ memcpy(q->map+bo,b,bl*4);memset(q->map+co,0,pcl*4);
  uint32_t params[8][11];
  for(unsigned t=0;t<8;t++){
-   unsigned row=t/4*(m/2),col=t%4*(n/4);
-   uint32_t A[]={m/2,k,n/4,addr(q,ao+(size_t)row*k*4),k*4,addr(q,bo+col*4),n*4,
+   unsigned row=t/colparts*(pm/rowparts),col=t%colparts*(n/colparts);
+   uint32_t A[]={pm/rowparts,k,n/colparts,addr(q,ao+(size_t)row*k*4),k*4,addr(q,bo+col*4),n*4,
                  addr(q,co+((size_t)row*n+col)*4),n*4,0x3f800000,0};
    memcpy(params[t],A,sizeof A);
  }

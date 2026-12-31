@@ -10,7 +10,7 @@ extern int ll_qpu_sgemm(void*,const float*,size_t,const float*,size_t,float*,siz
 static double now(){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 int main(int argc,char**argv){
  if(argc>2)return 2;void*ctx=NULL;if(ll_qpu_create(argc==2?argv[1]:NULL,&ctx)){puts(ll_qpu_last_error());return 1;}
- int s[][3]={{32,16,64},{64,512,512},{64,512,1024},{64,1024,512},{64,64,64}};
+ int s[][3]={{32,16,64},{1,512,4096},{8,512,4096},{1,2048,512},{64,512,512},{64,512,1024},{64,1024,512},{64,64,64}};
  for(unsigned h=0;h<sizeof(s)/sizeof(s[0]);h++){
   unsigned m=s[h][0],k=s[h][1],n=s[h][2];float*a=malloc(m*k*4),*b=malloc(k*n*4),*c=malloc(m*n*4),*r=calloc(m*n,4);
   for(unsigned i=0;i<m*k;i++)a[i]=((int)(i%29)-14)/15.f;

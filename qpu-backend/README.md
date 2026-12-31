@@ -25,3 +25,12 @@ inputs on the quiet Pi 4: Vulkan 15.61/15.47s versus hybrid
 QPU/Vulkan 8.24/8.08s, numerically identical errors versus the independent
 reference. Native QPU smoke 3.5–3.7 GFLOPS for dominant 64-row FP32
 projection shapes. This is not yet a full device-resident transformer.
+
+A second measured scheduling improvement handles skinny matrices with
+1–16 rows (N divisible by 128). Pad missing rows with zeros and assign
+one 16-row panel across eight column partitions. No new GPU instructions
+or model changes; discard padded outputs. The actual 82.58M reference
+improved again to 5.72/5.60s (mean 5.66s) with unchanged parity errors,
+381 of 402 matrix products per activation using direct QPU. Only 21
+remaining small/ragged products use Vulkan. Large skinny matrix outputs
+were independently checked against an FP32 CPU reference.

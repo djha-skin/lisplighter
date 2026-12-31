@@ -28,10 +28,12 @@
     (setf (qpu-device-handle d) (cffi:null-pointer))
     (cffi:close-foreign-library (qpu-device-library d))))
 (defun supported-shape-p (m k n)
-  (and (<= 32 m 4096) (<= 1 k 4096) (<= 64 n 4096)
-       (zerop (mod m 32)) (zerop (mod n 64))
-       ;; conservative 64K alignment/headroom inside 16 MiB GPU allocation
-       (<= (* 4 (+ (* m k) (* k n) (* m n))) (- (* 16 1024 1024) 65536))))
+  (and (<= 1 m 4096) (<= 1 k 4096) (<= 64 n 4096)
+       (or (and (>= m 32) (zerop (mod m 32)) (zerop (mod n 64)))
+           (and (<= m 16) (zerop (mod n 128)) (>= (* k n) 262144)))
+       ;; conservative alignment/headroom inside 16 MiB GPU allocation,
+       ;; with the padded row tile included.
+       (<= (* 4 (+ (* (max m 16) k) (* k n) (* (max m 16) n))) (- (* 16 1024 1024) 65536))))
 (defun profile (d &optional (stream *standard-output*))
   (format stream "QPU_PROFILE qpu_calls=~D qpu_seconds=~,6F fallback_calls=~D fallback_seconds=~,6F~%"
           (qpu-device-calls d) (qpu-device-seconds d)
