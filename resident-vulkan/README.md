@@ -75,3 +75,22 @@ valid grid in that order; alternatively preferring more row partitions
 was slower on the tested Pawn workload. This permits widths 96 and 288
 without rounding up to 128 and 320. Five shape tests, including 64×96×288
 and 128×192×96, matched CPU within 1.91e-5.
+
+### K-depth latency hiding and tall matrices
+The reviewed microkernel can safely process 8192 rows in the shared arena;
+large 8192×24×96, 8192×96×288 and 8192×192×96 tests matched reference within
+1.79e-7 with scaled test inputs. This avoids splitting one projection into
+four separate handoffs. For K≥2 a new reproducible prefetch variant issues
+the next exact A/B TMU pair before consuming the previous pair, with at
+most four outstanding reads and a final drain. It preserves accumulation
+order and never reads past K. K=1 uses the previous exact overwrite
+variant. Generator SHA256s for prefetch and batched-prefetch respectively:
+`1dedb0e47b695d044aa8889ab9c615dec15d29b745d97dec6172fe3af4f6236d`,
+`42060f18d3ebb283117e07e1c9be565df7eeddee14e01bd5cbae2452ea931d23`.
+After adaptive narrow padding, the large-grid/prefetch combination reduced
+the fully resident Pawn 128-board time from 5.816s to 4.984s and 384-visit
+search from 19.296s to 16.516s. Same exact numerical reference tolerance,
+legal move, batch occupancy, no thermal throttle. The simple 4× loop
+unroll was marginal; tile-major B and more row partitions were slower
+for a full batch. A 16-thread matrix variant and a more aggressive
+pipeline variant failed small numerical tests and were discarded.

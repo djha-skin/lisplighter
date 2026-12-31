@@ -33,9 +33,24 @@ batch=batch[:start]+"    with loop as lb:\n"+"".join("    "+line if line.strip()
         nop()
 
 """+batch[end:]
+def prefetch_pipeline(source):
+    # Prime one A/B pair, then issue one next pair before consuming the
+    # previous pair, and finally drain. Never issue beyond the real K.
+    source=replace_once(source,"mov(reg_k, reg_Q)","sub(reg_k, reg_Q, 1)")
+    lines=source.splitlines(True)
+    i=next(i for i,l in enumerate(lines) if l.strip()=="with loop as lk:")
+    first=next(j for j in range(i+1,len(lines)) if lines[j].strip()=="nop(sig=ldtmu(r0))")
+    end=next(j for j in range(first,len(lines)) if lines[j].strip()=='sub(reg_k, reg_k, 1, cond="pushz")')
+    branch_end=end+5
+    assert lines[end+1].strip()=='lk.b(cond="anyna")'
+    issue=lines[i+1:first]; compute=lines[first:end]; branch=lines[end:branch_end]
+    def dedent(ls): return [l[4:] if l.strip() else l for l in ls]
+    return "".join(lines[:i]+dedent(issue)+lines[i:i+1]+issue+compute+branch+dedent(compute)+lines[branch_end:])
 for name,source,sha,symbol in [
     ("overwrite",overwrite,"a1cab929623746fd77c93ea8d64175330cfb02cc00b6289f0eb093c3689b12a7","ll_qpu_contiguous_kernel"),
-    ("batched",batch,"d50d01c51ea2cc5b14abf6f148adb98ba4e2bd63ab9a717c8dfb62835a0bdf31","ll_qpu_batched_kernel")]:
+    ("batched",batch,"d50d01c51ea2cc5b14abf6f148adb98ba4e2bd63ab9a717c8dfb62835a0bdf31","ll_qpu_batched_kernel"),
+    ("prefetch",prefetch_pipeline(overwrite),"1dedb0e47b695d044aa8889ab9c615dec15d29b745d97dec6172fe3af4f6236d","ll_qpu_prefetch_kernel"),
+    ("batch-prefetch",prefetch_pipeline(batch),"42060f18d3ebb283117e07e1c9be565df7eeddee14e01bd5bcae2452ea931d23","ll_qpu_batch_prefetch_kernel")]:
     with tempfile.TemporaryDirectory() as tmp:
         file=pathlib.Path(tmp)/"sgemm.py";file.write_text(source)
         spec=importlib.util.spec_from_file_location("sgemm",file);mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)

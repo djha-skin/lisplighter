@@ -5,6 +5,8 @@
 #include "shared-qpu.h"
 #include "sgemm-overwrite-kernel.h"
 #include "sgemm-batched-kernel.h"
+#include "sgemm-prefetch-kernel.h"
+#include "sgemm-batch-prefetch-kernel.h"
 #include <drm/v3d_drm.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -23,7 +25,7 @@ static double tick(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);ret
 static void close_handle(int fd,uint32_t handle){if(handle){struct drm_gem_close c={.handle=handle};ioctl(fd,DRM_IOCTL_GEM_CLOSE,&c);}}
 void ll_sq_destroy(SharedQpu*q){
  if(!q)return;
- if(q->code&&q->code!=MAP_FAILED)munmap(q->code,16384);
+ if(q->code&&q->code!=MAP_FAILED)munmap(q->code,32768);
  if(q->fd>=0){close_handle(q->fd,q->code_handle);close_handle(q->fd,q->arena_handle);close(q->fd);}free(q);
 }
 SharedQpu *ll_sq_create(int dmafd,uint32_t words){
@@ -34,14 +36,14 @@ SharedQpu *ll_sq_create(int dmafd,uint32_t words){
  q->arena_handle=prime.handle;struct drm_v3d_get_bo_offset off={.handle=prime.handle};
  if(ioctl(q->fd,DRM_IOCTL_V3D_GET_BO_OFFSET,&off)){fail("arena GPU virtual address");goto bad;}
  q->arena_va=off.offset;if((uint64_t)q->arena_va+(uint64_t)words*4>UINT32_MAX){errno=EOVERFLOW;fail("arena address");goto bad;}
- struct drm_v3d_create_bo b={.size=16384};if(ioctl(q->fd,DRM_IOCTL_V3D_CREATE_BO,&b)){fail("kernel BO");goto bad;}
+ struct drm_v3d_create_bo b={.size=32768};if(ioctl(q->fd,DRM_IOCTL_V3D_CREATE_BO,&b)){fail("kernel BO");goto bad;}
  q->code_handle=b.handle;q->code_va=b.offset;
- if((uint64_t)q->code_va+16384>UINT32_MAX){errno=EOVERFLOW;fail("code address");goto bad;}
+ if((uint64_t)q->code_va+32768>UINT32_MAX){errno=EOVERFLOW;fail("code address");goto bad;}
  struct drm_v3d_mmap_bo mm={.handle=b.handle};if(ioctl(q->fd,DRM_IOCTL_V3D_MMAP_BO,&mm)){fail("kernel mmap offset");goto bad;}
- q->code=mmap(NULL,16384,PROT_READ|PROT_WRITE,MAP_SHARED,q->fd,mm.offset);
+ q->code=mmap(NULL,32768,PROT_READ|PROT_WRITE,MAP_SHARED,q->fd,mm.offset);
  if(q->code==MAP_FAILED){fail("kernel mmap");goto bad;}
- if(sizeof ll_qpu_contiguous_kernel>4096||sizeof ll_qpu_batched_kernel>4096){errno=EINVAL;fail("embedded code too large");goto bad;}
- memcpy(q->code,ll_qpu_contiguous_kernel,sizeof ll_qpu_contiguous_kernel);memcpy(q->code+4096,ll_qpu_batched_kernel,sizeof ll_qpu_batched_kernel);return q;
+ if(sizeof ll_qpu_contiguous_kernel>4096||sizeof ll_qpu_batched_kernel>4096||sizeof ll_qpu_prefetch_kernel>4096||sizeof ll_qpu_batch_prefetch_kernel>4096){errno=EINVAL;fail("embedded code too large");goto bad;}
+ memcpy(q->code,ll_qpu_contiguous_kernel,sizeof ll_qpu_contiguous_kernel);memcpy(q->code+4096,ll_qpu_batched_kernel,sizeof ll_qpu_batched_kernel);memcpy(q->code+8192,ll_qpu_prefetch_kernel,sizeof ll_qpu_prefetch_kernel);memcpy(q->code+12288,ll_qpu_batch_prefetch_kernel,sizeof ll_qpu_batch_prefetch_kernel);return q;
  bad:ll_sq_destroy(q);return NULL;
 }
 static int fits(SharedQpu*q,uint32_t o,uint64_t n){return o<=q->words&&n<=q->words-o;}
@@ -60,12 +62,12 @@ int ll_sq_gemm(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uint32_t 
  // Same validated 2x4 partition and 16x16 microkernel as LispLighter QPU.
  // Arena A is prepacked 16-row panels; output-only C need not be initialized.
  uint32_t rowparts=ll_sq_grid(m,n);
- if(!q||q->failed||!rowparts||!k||m>4096||k>4096||n>4096||
+ if(!q||q->failed||!rowparts||!k||m>8192||k>4096||n>4096||
     !fits(q,a,(uint64_t)m*k)||!fits(q,b,(uint64_t)k*n)||!fits(q,c,(uint64_t)m*n)||
     overlap(c,(uint64_t)m*n,a,(uint64_t)m*k)||overlap(c,(uint64_t)m*n,b,(uint64_t)k*n)){
   errno=EINVAL;return fail("shared GEMM shape/range");
  }
- double t0=tick();uint32_t params[8][11];const uint32_t po=8192,uo=12288;
+ double t0=tick();uint32_t params[8][11];const uint32_t po=16384,uo=20480;
  uint32_t colparts=8/rowparts;
  for(uint32_t t=0;t<8;t++){
   uint32_t row=t/colparts*(m/rowparts),col=t%colparts*(n/colparts);
@@ -74,7 +76,7 @@ int ll_sq_gemm(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uint32_t 
  }
  memcpy(q->code+po,params,sizeof params);uint32_t uniform[]={q->code_va+po,11};memcpy(q->code+uo,uniform,sizeof uniform);
  uint32_t handles[]={q->code_handle,q->arena_handle};struct drm_v3d_submit_csd s={0};
- s.cfg[0]=1u<<16;s.cfg[1]=1u<<16;s.cfg[2]=1u<<16;s.cfg[3]=(255u<<12)|(16u<<8)|16u;s.cfg[4]=7u;s.cfg[5]=q->code_va;s.cfg[6]=q->code_va+uo;
+ s.cfg[0]=1u<<16;s.cfg[1]=1u<<16;s.cfg[2]=1u<<16;s.cfg[3]=(255u<<12)|(16u<<8)|16u;s.cfg[4]=7u;s.cfg[5]=q->code_va+(k>=2?8192:0);s.cfg[6]=q->code_va+uo;
  s.bo_handles=(uint64_t)(uintptr_t)handles;s.bo_handle_count=2;double t1=tick();
  if(ioctl(q->fd,DRM_IOCTL_V3D_SUBMIT_CSD,&s)){q->failed=1;return fail("submit shared QPU");}
  double t2=tick();struct drm_v3d_wait_bo w={.handle=q->arena_handle,.timeout_ns=5000000000ULL};int rc;do{rc=ioctl(q->fd,DRM_IOCTL_V3D_WAIT_BO,&w);}while(rc&&errno==EINTR);
@@ -89,7 +91,7 @@ int ll_sq_gemm_batch(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uin
     !fits(q,a,al*batch)||!fits(q,b,bl*batch)||!fits(q,c,cl*batch)||overlap(c,cl*batch,a,al*batch)||overlap(c,cl*batch,b,bl*batch)){
   errno=EINVAL;return fail("batched shared GEMM shape/range");
  }
- double t0=tick();uint32_t params[8][15];const uint32_t po=8192,uo=12288;uint32_t count=batch/8;
+ double t0=tick();uint32_t params[8][15];const uint32_t po=16384,uo=20480;uint32_t count=batch/8;
  for(uint32_t t=0;t<8;t++){
   uint32_t start=t*count;
   uint32_t p[]={m,k,n,addr(q,a+al*start),k*4,addr(q,b+bl*start),n*4,addr(q,c+cl*start),n*4,0x3f800000,0,count,(uint32_t)(al*4),(uint32_t)(bl*4),(uint32_t)(cl*4)};
@@ -97,7 +99,7 @@ int ll_sq_gemm_batch(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uin
  }
  memcpy(q->code+po,params,sizeof params);uint32_t uniform[]={q->code_va+po,15};memcpy(q->code+uo,uniform,sizeof uniform);
  uint32_t handles[]={q->code_handle,q->arena_handle};struct drm_v3d_submit_csd s={0};
- s.cfg[0]=1u<<16;s.cfg[1]=1u<<16;s.cfg[2]=1u<<16;s.cfg[3]=(255u<<12)|(16u<<8)|16u;s.cfg[4]=7u;s.cfg[5]=q->code_va+4096;s.cfg[6]=q->code_va+uo;
+ s.cfg[0]=1u<<16;s.cfg[1]=1u<<16;s.cfg[2]=1u<<16;s.cfg[3]=(255u<<12)|(16u<<8)|16u;s.cfg[4]=7u;s.cfg[5]=q->code_va+(k>=2?12288:4096);s.cfg[6]=q->code_va+uo;
  s.bo_handles=(uint64_t)(uintptr_t)handles;s.bo_handle_count=2;double t1=tick();
  if(ioctl(q->fd,DRM_IOCTL_V3D_SUBMIT_CSD,&s)){q->failed=1;return fail("submit batched QPU");}
  double t2=tick();struct drm_v3d_wait_bo w={.handle=q->arena_handle,.timeout_ns=5000000000ULL};int rc;do{rc=ioctl(q->fd,DRM_IOCTL_V3D_WAIT_BO,&w);}while(rc&&errno==EINTR);

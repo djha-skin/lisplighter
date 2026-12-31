@@ -21,7 +21,7 @@ def read(offset,shape):
  a=np.empty(shape,dtype='f4');check(lib.ll_rv_read(ctx,offset,a.ctypes.data_as(F),a.size));return a
 def cmd(op,p,x,y=1,z=1):check(lib.ll_rv_dispatch(ctx,op,(u32*16)(*p,*([0]*(16-len(p)))),x,y,z))
 try:
- for m,k,n in [(32,16,64),(64,24,96),(128,96,16),(64,96,288),(128,192,96)]:
+ for m,k,n in [(32,1,64),(32,16,64),(64,24,96),(128,96,16),(64,96,288),(128,192,96)]:
   a=rng.normal(size=(m,k)).astype('f4');b=rng.normal(size=(k,n)).astype('f4')
   oa=0;ob=m*k+16;op=ob+k*n+16;oc=op+m*k+16;of=oc+m*n+16
   write(oa,a);write(ob,b);write(oc,np.full((m,n),np.nan,dtype="f4"))
