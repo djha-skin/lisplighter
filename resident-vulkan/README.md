@@ -104,3 +104,10 @@ odd/even widths against independent NumPy, including the duplicate
 packed output. The actual 128-board Pawn graph dropped to 4.484s
 (4.388s with the Scruffy equal-stride residual add shortcut), with
 policy error 3.53e-5, value error 3.82e-6 and no thermal throttling.
+
+The recurrent head layouts (four heads, 64 tokens, 24 channels) have
+constant-divisor fast paths in the 4D strided shader; other shapes use
+the original generic code. The new independent `strided-smoke.py` checks
+exact transposes for batches 1–3 with both 288/320 padded projections.
+Actual full Pawn batch improved from 4.388 to 4.208s in two runs,
+384-visit search 14.788s, unchanged numerical parity and no throttle.

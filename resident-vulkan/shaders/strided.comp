@@ -5,6 +5,16 @@ layout(push_constant) uniform P {uint p[16];};
 void main(){
  uint i=gl_GlobalInvocationID.x;if(i>=p[2])return;
  uint t=i,src=p[0];
+ // Fast paths for repeated head/context transposes. Keep generic 4D fallback.
+ if(p[6]==24 && p[5]==64 && p[4]==4 && p[11]==0){
+   uint v=i/24u,c=i-v*24u,h=(v>>6)&3u,r=v&63u,b=v>>8;
+   d[p[1]+i]=d[src+b*p[7]+h*p[8]+r*p[9]+c*p[10]];return;
+ }
+ if(p[6]==24 && p[5]==4 && p[4]==64 && p[11]!=0 && p[12]==96){
+   uint v=i/24u,c=i-v*24u,h=v&3u,r=(v>>2)&63u,b=v>>8;
+   uint row=v>>2,j=h*24u+c;
+   d[p[1]+(row/16u)*96u*16u+j*16u+row%16u]=d[src+b*p[7]+r*p[8]+h*p[9]+c*p[10]];return;
+ }
  for(int j=3;j>=0;j--){uint dim=p[3+j],coord=t%dim;t/=dim;src+=coord*p[7+j];}
  if(p[11]!=0){uint width=p[12],row=i/width,j=i%width;d[p[1]+(row/16)*width*16+j*16+row%16]=d[src];}
  else d[p[1]+i]=d[src];
