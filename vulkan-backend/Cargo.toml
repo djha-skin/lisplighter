@@ -1,0 +1,14 @@
+[package]
+name = "lisplighter-vulkan"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ash = "0.38"
+
+[build-dependencies]
+naga = { version = "24", features = ["wgsl-in", "spv-out"] }

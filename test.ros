@@ -1,0 +1,10 @@
+#!/bin/sh
+#|-*- mode:lisp -*-|#
+#|
+exec ros -Q -- $0 "$@"
+|#
+(require :asdf)
+(asdf:load-asd (merge-pathnames "lisplighter.asd" (uiop:pathname-directory-pathname *load-truename*)))
+(defun main (&rest argv)
+  (declare (ignore argv))
+  (asdf:test-system "lisplighter"))
