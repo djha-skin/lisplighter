@@ -47,18 +47,29 @@ SharedQpu *ll_sq_create(int dmafd,uint32_t words){
 static int fits(SharedQpu*q,uint32_t o,uint64_t n){return o<=q->words&&n<=q->words-o;}
 static int overlap(uint32_t a,uint64_t al,uint32_t b,uint64_t bl){return (uint64_t)a<b+bl&&(uint64_t)b<a+al;}
 static uint32_t addr(SharedQpu*q,uint64_t o){return q->arena_va+(uint32_t)(o*4);}
+uint32_t ll_sq_grid(uint32_t m,uint32_t n){
+ if(m<32||n<16)return 0;
+ // Match the same eight 16x16-tiled QPUs to the output shape.
+ // The original 2x4 grid is still used when valid.
+ if(m%32==0&&n%64==0)return 2;
+ if(m%64==0&&n%32==0)return 4;
+ if(m%128==0&&n%16==0)return 8;
+ return 0;
+}
 int ll_sq_gemm(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uint32_t k,uint32_t n){
  // Same validated 2x4 partition and 16x16 microkernel as LispLighter QPU.
  // Arena A is prepacked 16-row panels; output-only C need not be initialized.
- if(!q||q->failed||m<32||m%32||n<64||n%64||!k||m>4096||k>4096||n>4096||
+ uint32_t rowparts=ll_sq_grid(m,n);
+ if(!q||q->failed||!rowparts||!k||m>4096||k>4096||n>4096||
     !fits(q,a,(uint64_t)m*k)||!fits(q,b,(uint64_t)k*n)||!fits(q,c,(uint64_t)m*n)||
     overlap(c,(uint64_t)m*n,a,(uint64_t)m*k)||overlap(c,(uint64_t)m*n,b,(uint64_t)k*n)){
   errno=EINVAL;return fail("shared GEMM shape/range");
  }
  double t0=tick();uint32_t params[8][11];const uint32_t po=8192,uo=12288;
+ uint32_t colparts=8/rowparts;
  for(uint32_t t=0;t<8;t++){
-  uint32_t row=t/4*(m/2),col=t%4*(n/4);
-  uint32_t p[]={m/2,k,n/4,addr(q,a+(uint64_t)row*k),k*4,addr(q,b+col),n*4,addr(q,c+(uint64_t)row*n+col),n*4,0x3f800000,0};
+  uint32_t row=t/colparts*(m/rowparts),col=t%colparts*(n/colparts);
+  uint32_t p[]={m/rowparts,k,n/colparts,addr(q,a+(uint64_t)row*k),k*4,addr(q,b+col),n*4,addr(q,c+(uint64_t)row*n+col),n*4,0x3f800000,0};
   memcpy(params[t],p,sizeof p);
  }
  memcpy(q->code+po,params,sizeof params);uint32_t uniform[]={q->code_va+po,11};memcpy(q->code+uo,uniform,sizeof uniform);

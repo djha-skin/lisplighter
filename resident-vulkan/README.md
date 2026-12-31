@@ -67,3 +67,11 @@ No intermediate readback, policy/value errors below 3.9e-5/4e-6,
 no thermal throttling. This is not a strength benchmark. The earlier
 hybrid CPU/GPU pipeline is still faster (3.20 s), so the resident path is
 an experimental basis for GPU architectural work.
+
+### Adaptive partitioning
+For 16-column-aligned tensors the same reviewed QPU microkernel can use
+2×4, 4×2, or 8×1 row/column partitions (all eight QPUs). Use the first
+valid grid in that order; alternatively preferring more row partitions
+was slower on the tested Pawn workload. This permits widths 96 and 288
+without rounding up to 128 and 320. Five shape tests, including 64×96×288
+and 128×192×96, matched CPU within 1.91e-5.

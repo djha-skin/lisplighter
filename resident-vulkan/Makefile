@@ -17,4 +17,5 @@ test: all
 	python3 smoke.py
 	python3 shared-smoke.py
 	python3 batch-smoke.py
+	python3 adaptive-smoke.py
 .PHONY: test

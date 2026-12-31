@@ -214,7 +214,7 @@ return c&&c->qpu;
 }
 int ll_rv_qpu_gemm(void*ctx,uint32_t a,uint32_t b,uint32_t out,uint32_t m,uint32_t k,uint32_t n){
  Ctx*c=ctx;if(!c||!c->qpu||!c->recording||c->failed)return fail("shared QPU state",VK_ERROR_UNKNOWN);
- if(m<32||m%32||n<64||n%64||!k||m>4096||k>4096||n>4096||!fits(c,a,(uint64_t)m*k)||!fits(c,b,(uint64_t)k*n)||!fits(c,out,(uint64_t)m*n))return fail("shared QPU tensor bounds",VK_ERROR_UNKNOWN);
+ if(!ll_sq_grid(m,n)||!k||m>4096||k>4096||n>4096||!fits(c,a,(uint64_t)m*k)||!fits(c,b,(uint64_t)k*n)||!fits(c,out,(uint64_t)m*n))return fail("shared QPU tensor bounds",VK_ERROR_UNKNOWN);
  // The reviewed alpha=1,beta=0 kernel overwrites C. The tensor arena is released
  // to the external queue, Vulkan completion awaited, QPU completion awaited,
  // then acquired by the next Vulkan command buffer. No tensor memcpy.
