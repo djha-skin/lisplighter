@@ -2,10 +2,11 @@
 // Two specialized layouts: packed 16-row QPU input and unpadded output.
 // Host supplies explicit 2D dispatch to avoid integer div/mod per element.
 layout(local_size_x=16,local_size_y=4) in;
+layout(constant_id=0) const uint special_op=3u;
 layout(set=0,binding=0,std430) buffer Arena {float d[];};
 layout(push_constant) uniform P {uint p[16];};
 void main(){
- uint a=p[0],b=p[1],rows=p[2],cols=p[3],op=p[4],stride=p[5];
+ uint a=p[0],b=p[1],rows=p[2],cols=p[3],op=special_op==3u?p[4]:special_op,stride=p[5];
  if(op==0){
   uint panel=gl_WorkGroupID.y,col=gl_WorkGroupID.x*4+gl_LocalInvocationID.y,lane=gl_LocalInvocationID.x;
   if(col<cols&&panel*16+lane<rows)d[b+(panel*cols+col)*16+lane]=d[a+(panel*16+lane)*cols+col];

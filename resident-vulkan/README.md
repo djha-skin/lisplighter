@@ -140,3 +140,10 @@ On a full 128-board Pawn batch, element time 1.081s -> 0.672s and
 row normalization 0.789s -> 0.591s, latency 3.976 -> 3.372/3.368s
 (38 boards/s). 384-visit real search 12.108s, same e2e4 and batch
 occupancy, reference errors unchanged and no thermal throttle.
+
+Packed/contiguous element output and layout operations are now specialized
+too, as are the already-tested frequent head transpose paths (generic
+arbitrary strided fallback remains). Exact transpose and matrix smoke
+tests, independent element checks and the actual search all pass.
+128-board measured 3.312/3.224s, 384-visit search 11.652s. Fixed-width
+specialization was less compelling and is not required by the library.

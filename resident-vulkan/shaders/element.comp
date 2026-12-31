@@ -1,6 +1,7 @@
 #version 450
 layout(local_size_x=128) in;
 layout(constant_id=0) const uint special_op=8u;
+layout(constant_id=1) const uint special_packed=2u;
 layout(set=0,binding=0,std430) buffer Arena {float d[];};
 layout(push_constant) uniform P {uint p[16];};
 float erfapprox(float x){
@@ -23,5 +24,5 @@ void main(){
  }else if(op==5)r=x*uintBitsToFloat(p[6])+d[b+i];
  else if(op==6)r=0.0;
  else if(op==7)r=x+d[b+(i/width)*p[7]+i%width]; // scale + add
- if(p[8]!=0){uint row=i/width,j=i%width;d[c+(row/16)*width*16+j*16+row%16]=r;}else d[c+i]=r;
+ if((special_packed==2u?p[8]:special_packed)!=0){uint row=i/width,j=i%width;d[c+(row/16)*width*16+j*16+row%16]=r;}else d[c+i]=r;
 }
