@@ -1,0 +1,32 @@
+#version 450
+// One invocation per row; avoids inter-lane workgroup reductions.
+// Particularly useful for short RMSNorm and attention rows on V3D.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+uint output_index(uint row,uint j,uint cols){
+ uint mode=p[8];
+ if(mode==1)return p[3]+(row/16)*cols*16+j*16+row%16;
+ if(mode==2)return p[3]+(row/p[10])*p[10]*cols+j*p[10]+row%p[10];
+ return p[3]+row*cols+j;
+}
+void put(uint row,uint j,uint cols,float v){
+ d[output_index(row,j,cols)]=v;
+ if(p[8]==3)d[p[9]+(row/16)*cols*16+j*16+row%16]=v;
+}
+void main(){
+ uint row=gl_GlobalInvocationID.x;if(row>=p[7])return;
+ uint a=p[0]+row*p[4],g=p[1],b=p[2],c=p[3],cols=p[4],op=p[5];
+ float sum=0.0,mean=0.0,inv=0.0;
+ if(op==2){
+  float mx=-3.402823466e38;
+  for(uint j=0;j<cols;j++)mx=max(mx,d[a+j]);
+  for(uint j=0;j<cols;j++){float e=exp(d[a+j]-mx);put(row,j,cols,e);sum+=e;}
+  inv=1.0/sum;for(uint j=0;j<cols;j++)put(row,j,cols,d[output_index(row,j,cols)]*inv);
+ }else{
+  if(op==1){for(uint j=0;j<cols;j++)sum+=d[a+j];mean=sum/float(cols);}
+  sum=0.0;for(uint j=0;j<cols;j++){float x=d[a+j]-mean;sum+=x*x;}
+  inv=inversesqrt(sum/float(cols)+uintBitsToFloat(p[6]));
+  for(uint j=0;j<cols;j++)put(row,j,cols,(d[a+j]-mean)*inv*d[g+j]+(op==1?d[b+j]:0.0));
+ }
+}

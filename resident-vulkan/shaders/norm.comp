@@ -1,0 +1,31 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+shared float red[64];
+void main(){
+ uint a=p[0],g=p[1],b=p[2],c=p[3],cols=p[4],op=p[5],row=gl_WorkGroupID.x,lane=gl_LocalInvocationID.x;
+ a+=row*cols;c+=row*cols;
+ float sum=0.0,mean=0.0,inv=0.0;
+ if(op==2){ // stable softmax
+  sum=-3.402823466e38;
+  for(uint j=lane;j<cols;j+=64)sum=max(sum,d[a+j]);red[lane]=sum;barrier();
+  for(uint s=32;s>0;s>>=1){if(lane<s)red[lane]=max(red[lane],red[lane+s]);barrier();}
+  mean=red[0];barrier();
+  sum=0.0;for(uint j=lane;j<cols;j+=64)sum+=exp(d[a+j]-mean);
+  red[lane]=sum;barrier();
+  for(uint s=32;s>0;s>>=1){if(lane<s)red[lane]+=red[lane+s];barrier();}
+  inv=1.0/red[0];
+  for(uint j=lane;j<cols;j+=64)d[c+j]=exp(d[a+j]-mean)*inv;
+ }else{
+  if(op==1){ // standard LayerNorm
+   for(uint j=lane;j<cols;j+=64)sum+=d[a+j];red[lane]=sum;barrier();
+   for(uint s=32;s>0;s>>=1){if(lane<s)red[lane]+=red[lane+s];barrier();}
+   mean=red[0]/float(cols);barrier();
+  }
+  sum=0.0;for(uint j=lane;j<cols;j+=64){float x=d[a+j]-mean;sum+=x*x;}
+  red[lane]=sum;barrier();for(uint s=32;s>0;s>>=1){if(lane<s)red[lane]+=red[lane+s];barrier();}
+  inv=inversesqrt(red[0]/float(cols)+uintBitsToFloat(p[6]));
+  for(uint j=lane;j<cols;j+=64)d[c+j]=(d[a+j]-mean)*inv*d[g+j]+(op==1?d[b+j]:0.0);
+ }
+}

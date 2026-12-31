@@ -1,0 +1,27 @@
+#version 450
+// Fused exact scaled dot-product attention for 64 tokens, head width <=64.
+// One 16-lane workgroup per query row. Keep 64 normalized weights in shared
+// memory rather than materializing a full attention tensor in the arena.
+layout(local_size_x=16) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+shared float red[16];
+shared float prob[64];
+void main(){
+ uint lane=gl_LocalInvocationID.x,query=gl_WorkGroupID.x,h=gl_WorkGroupID.y,dim=p[5];
+ uint q=p[0]+(h*64+query)*dim,k=p[1]+h*64*dim,v=p[2]+h*64*dim;
+ uint bias=p[3]+(h*64+query)*64,outp=p[4]+(h*64+query)*dim;
+ vec4 score=vec4(0.0);
+ for(uint i=0;i<dim;i++){
+  float x=d[q+i];uint off=k+lane*dim+i;
+  score+=x*vec4(d[off],d[off+16*dim],d[off+32*dim],d[off+48*dim]);
+ }
+ score=score*uintBitsToFloat(p[6])+vec4(d[bias+lane],d[bias+lane+16],d[bias+lane+32],d[bias+lane+48]);
+ red[lane]=max(max(score.x,score.y),max(score.z,score.w));barrier();
+ for(uint s=8;s>0;s>>=1){if(lane<s)red[lane]=max(red[lane],red[lane+s]);barrier();}
+ float mx=red[0];barrier();vec4 e=exp(score-vec4(mx));
+ red[lane]=e.x+e.y+e.z+e.w;barrier();
+ for(uint s=8;s>0;s>>=1){if(lane<s)red[lane]+=red[lane+s];barrier();}
+ e/=red[0];prob[lane]=e.x;prob[lane+16]=e.y;prob[lane+32]=e.z;prob[lane+48]=e.w;barrier();
+ for(uint j=lane;j<dim;j+=16){float sum=0.0;for(uint i=0;i<64;i++)sum+=prob[i]*d[v+i*dim+j];d[outp+j]=sum;}
+}

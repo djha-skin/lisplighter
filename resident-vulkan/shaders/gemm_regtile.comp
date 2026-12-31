@@ -1,0 +1,34 @@
+#version 450
+// 16-lane workgroup, 16x16 output tile, each lane computes a 4x4 register tile.
+// Cooperative four-deep K panels; avoids barriers across multiple subgroups.
+layout(local_size_x=4,local_size_y=4,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+shared float at[16][4];
+shared float bt[4][16];
+void main(){
+ uint a=p[0],b=p[1],c=p[2],m=p[3],k=p[4],n=p[5],sa=p[6],sb=p[7],sc=p[8],tr=p[9];
+ uint x=gl_LocalInvocationID.x,y=gl_LocalInvocationID.y,z=gl_WorkGroupID.z;
+ uint row=gl_WorkGroupID.y*16+y*4,col=gl_WorkGroupID.x*16+x*4;
+ a+=z*sa;b+=z*sb;c+=z*sc;
+ vec4 s0=vec4(0),s1=vec4(0),s2=vec4(0),s3=vec4(0);
+ for(uint t=0;t<k;t+=4){
+  for(uint r=0;r<4;r++)at[y*4+r][x]=(row+r<m && t+x<k)?d[a+(row+r)*k+t+x]:0.0;
+  for(uint j=0;j<4;j++){
+   uint q=col+j;
+   bt[y][x*4+j]=(q<n && t+y<k)?d[b+(tr!=0?q*k+t+y:(t+y)*n+q)]:0.0;
+  }
+  barrier();
+  for(uint j=0;j<4;j++){
+    vec4 v=vec4(bt[j][x*4],bt[j][x*4+1],bt[j][x*4+2],bt[j][x*4+3]);
+    s0+=at[y*4][j]*v;s1+=at[y*4+1][j]*v;s2+=at[y*4+2][j]*v;s3+=at[y*4+3][j]*v;
+  }
+  barrier();
+ }
+ for(uint j=0;j<4;j++)if(col+j<n){
+  if(row<m)d[c+row*n+col+j]=s0[j];
+  if(row+1<m)d[c+(row+1)*n+col+j]=s1[j];
+  if(row+2<m)d[c+(row+2)*n+col+j]=s2[j];
+  if(row+3<m)d[c+(row+3)*n+col+j]=s3[j];
+ }
+}

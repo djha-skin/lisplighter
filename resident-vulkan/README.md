@@ -1,0 +1,69 @@
+# Device-resident Vulkan compute arena
+
+This optional FP32 inference backend records operations against one bounded,
+host-coherent Vulkan storage buffer. The Lisp graph owns tensor shapes and
+lifetimes. Upload immutable weights once and encoded inputs at the start of
+inference; perform matmul, embedding, normalization, softmax, elementwise
+operations, pooling and layout transformations on-device. Read only final
+outputs. Explicit shader-memory barriers order reused intermediate slices.
+No Python, CPU neural-network runtime, or privileged operations in inference.
+
+Build with Vulkan SDK headers/loader and glslang:
+```sh
+make
+python3 smoke.py            # NumPy is used for independent tests only
+python3 shared-smoke.py     # Raspberry Pi 4: Vulkan -> QPU -> Vulkan
+python3 batch-smoke.py      # 8/16/32 independent attention products
+```
+Use `VK_DRIVER_FILES` to select a hardware ICD where appropriate. The device
+selector rejects software devices and unsupported vendors. The C ABI checks
+operation-specific dimensions, dispatch limits and arena ranges; the planner
+must also ensure non-overlapping output/input slices except supported in-place
+elementwise and normalization operations. A device belongs to one sequential
+graph recorder. Arena marks permit scratch reuse after dependent dispatches
+have been recorded. The default path is standard Vulkan.
+
+## Optional hardware-specific DMA-BUF matrix backend
+
+On V3D, opt in with `(open-arena library shaders :shared-qpu t)`.
+The device exports its Vulkan arena as a DMA-BUF and imports it on the
+user-authorized V3D render node. The direct QPU microkernel and its uniforms
+live in a separate bounded BO. Explicit external queue-family ownership
+transfers and completion waits surround each QPU submission; the next
+Vulkan operation uses the same allocation. No intermediate host copies
+and no new permission changes. If DMA-BUF export or direct QPU fails, the
+context reports an error; it does not silently fall back or change access.
+The generic Vulkan path does not require DMA-BUF or the Broadcom render node.
+
+The two embedded QPU variants are derived from the pinned MIT
+[Idein SGEMM example](https://github.com/Idein/py-videocore6/tree/175741a389348a739a7d2bf559b9d302d7e390a9)
+and LispLighter's previously reviewed packed-A microkernel.
+`generate-shared-kernels.py` reproducibly verifies both hashes.
+See `../qpu-backend/KERNEL-LICENSE`. The overwrite variant removes reads of
+old C and alpha/beta arithmetic (fixed alpha=1,beta=0), leaving the reviewed
+output stores. The batch variant adds an outer loop over disjoint contiguous
+matrices and distributes head sequences over eight QPUs. Smoke tests
+deliberately initialize C to NaN and verify all output values. No model
+weights, compiled binaries or generated SPIR-V are included in Git.
+
+`arena-profile` reports GPU timestamp time per shader, submit/wait and
+shared-QPU time separately. They are not all independent wall-clock stages.
+The optional direct and register-tiled Vulkan GEMMs and first fused
+attention shader are retained as research alternatives; on the measured
+Pi they were slower than the selected batched-QPU and tiled fallback.
+
+## Verified workload
+Scruffy's pretrained 942,057-parameter Pawn (eight legal input fixtures,
+128 repeated boards, FP32 checkpoint interpretation) gave:
+- Vulkan-only resident graph 32.55 s;
+- shared direct QPU linears 15.56 s;
+- short-row normalization 10.11 s;
+- GPU 2-D layout 9.72 s;
+- overwrite QPU 9.11 s;
+- batched direct QPU attention 7.40 s;
+- packed-layout fusion 6.00/6.03 s.
+
+No intermediate readback, policy/value errors below 3.9e-5/4e-6,
+no thermal throttling. This is not a strength benchmark. The earlier
+hybrid CPU/GPU pipeline is still faster (3.20 s), so the resident path is
+an experimental basis for GPU architectural work.

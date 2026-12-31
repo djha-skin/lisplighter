@@ -1,0 +1,27 @@
+#version 450
+// Short-K batched GEMM: register accumulator, no inter-invocation barriers.
+// Use for many independent small head products; tiled GEMM stays available.
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+void main(){
+ uint a=p[0],b=p[1],c=p[2],m=p[3],k=p[4],n=p[5],sa=p[6],sb=p[7],sc=p[8],tr=p[9];
+ uint row=gl_GlobalInvocationID.y,col=gl_GlobalInvocationID.x*4,z=gl_WorkGroupID.z;
+ if(row>=m||col>=n)return;
+ a+=z*sa+row*k;b+=z*sb;c+=z*sc+row*n+col;
+ vec4 acc=vec4(0.0);
+ if(tr==0){
+  for(uint j=0;j<k;j++){
+   uint off=b+j*n+col;
+   vec4 v=vec4(d[off],col+1<n?d[off+1]:0,col+2<n?d[off+2]:0,col+3<n?d[off+3]:0);
+   acc+=d[a+j]*v;
+  }
+ }else{
+  for(uint j=0;j<k;j++){
+   uint off=b+col*k+j;
+   vec4 v=vec4(d[off],col+1<n?d[off+k]:0,col+2<n?d[off+2*k]:0,col+3<n?d[off+3*k]:0);
+   acc+=d[a+j]*v;
+  }
+ }
+ for(uint j=0;j<4;j++)if(col+j<n)d[c+j]=acc[j];
+}

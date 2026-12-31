@@ -61,3 +61,8 @@
   :description "Optional VideoCore VI direct-QPU FP32 GEMM with explicit shape fallback"
   :depends-on ("lisplighter/graph-vulkan")
   :components ((:file "src/graph-qpu")))
+
+(asdf:defsystem "lisplighter/resident-vulkan"
+  :description "Device-resident FP32 Vulkan compute arena"
+  :depends-on ("lisplighter/graph" "cffi")
+  :components ((:file "src/resident-vulkan")))

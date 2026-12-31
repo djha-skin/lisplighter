@@ -1,0 +1,26 @@
+#version 450
+// Batched row-major FP32 GEMM. Workgroup covers 8 rows x 32 columns.
+// 8x8 cooperative input tile; each invocation accumulates four columns.
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(set=0,binding=0,std430) buffer Arena {float d[];};
+layout(push_constant) uniform P {uint p[16];};
+shared float at[8][8];
+shared float bt[8][32];
+void main(){
+ uint a=p[0],b=p[1],c=p[2],m=p[3],k=p[4],n=p[5],sa=p[6],sb=p[7],sc=p[8],tr=p[9];
+ uint x=gl_LocalInvocationID.x,y=gl_LocalInvocationID.y,z=gl_WorkGroupID.z;
+ uint row=gl_WorkGroupID.y*8+y,col=gl_WorkGroupID.x*32+x*4;
+ a+=z*sa;b+=z*sb;c+=z*sc;
+ vec4 acc=vec4(0);
+ for(uint t=0;t<k;t+=8){
+  at[y][x]=(row<m && t+x<k)?d[a+row*k+t+x]:0.0;
+  for(uint j=0;j<4;j++){
+   uint q=col+j;
+   bt[y][x*4+j]=(q<n && t+y<k)?d[b+(tr!=0?q*k+t+y:(t+y)*n+q)]:0.0;
+  }
+  barrier();
+  for(uint j=0;j<8;j++) acc+=at[y][j]*vec4(bt[j][x*4],bt[j][x*4+1],bt[j][x*4+2],bt[j][x*4+3]);
+  barrier();
+ }
+ if(row<m)for(uint j=0;j<4;j++)if(col+j<n)d[c+row*n+col+j]=acc[j];
+}
