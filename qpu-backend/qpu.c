@@ -15,8 +15,14 @@
 #include <limits.h>
 #include <time.h>
 #include "sgemm-kernel.h"
+#include "sgemm-contiguous-kernel.h"
 
-struct qpu {int fd; uint32_t handle, va, size; unsigned char *map; size_t code_size; int failed;};
+#define WORKSPACE_BYTES (16u*1024u*1024u)
+#define MAX_CACHE_MIB 128u
+#define MAX_WEIGHTS 512u
+struct cached_weight {uint32_t key,k,n;size_t offset,bytes;};
+
+struct qpu {int fd; uint32_t handle, va, size; unsigned char *map; size_t code_size; int failed,packed;size_t cache_end;unsigned num_cached;struct cached_weight cached[MAX_WEIGHTS];uint64_t cache_hits,cache_hit_bytes;};
 static _Thread_local char last_error[256];
 static int fail(const char *s){snprintf(last_error,sizeof last_error,"%s: %s",s,strerror(errno));return -1;}
 const char *ll_qpu_last_error(void){return last_error;}
@@ -29,19 +35,21 @@ static void cleanup(struct qpu *q){
  if(q->fd>=0)close(q->fd);
  free(q);
 }
-int ll_qpu_create(const char *kernel_path, void **result){
- if(!result){errno=EINVAL;return fail("invalid QPU args");}
+static int create(const char *kernel_path, uint32_t cache_mib, void **result){
+ if(!result||cache_mib>MAX_CACHE_MIB){errno=EINVAL;return fail("invalid QPU args");}
  *result=NULL;
  struct qpu *q=calloc(1,sizeof *q);if(!q)return fail("alloc QPU");
- q->fd=-1;q->size=16*1024*1024;
- q->code_size=sizeof ll_qpu_kernel;
+ q->fd=-1;q->size=WORKSPACE_BYTES+cache_mib*1024u*1024u;
+ q->packed=cache_mib!=0;q->cache_end=WORKSPACE_BYTES;
+ const unsigned char *kernel=q->packed?ll_qpu_contiguous_kernel:ll_qpu_kernel;
+ q->code_size=q->packed?sizeof ll_qpu_contiguous_kernel:sizeof ll_qpu_kernel;
  if(kernel_path) {
-   unsigned char candidate[sizeof ll_qpu_kernel];
+   unsigned char candidate[sizeof ll_qpu_kernel+sizeof ll_qpu_contiguous_kernel];
    FILE *f=fopen(kernel_path,"rb");
    if(!f){cleanup(q);return fail("open kernel");}
-   size_t n=fread(candidate,1,sizeof candidate,f);
+   size_t n=fread(candidate,1,q->code_size,f);
    int extra=fgetc(f);fclose(f);
-   if(n!=sizeof candidate||extra!=EOF||memcmp(candidate,ll_qpu_kernel,sizeof candidate)){
+   if(n!=q->code_size||extra!=EOF||memcmp(candidate,kernel,q->code_size)){
      cleanup(q);errno=EINVAL;return fail("kernel does not match reviewed SGEMM");}
  }
  q->fd=open("/dev/dri/by-path/platform-fec00000.v3d-card",O_RDWR|O_CLOEXEC);
@@ -54,10 +62,21 @@ int ll_qpu_create(const char *kernel_path, void **result){
  if(ioctl(q->fd,DRM_IOCTL_V3D_MMAP_BO,&mm)){cleanup(q);return fail("mmap V3D BO");}
  q->map=mmap(NULL,q->size,PROT_READ|PROT_WRITE,MAP_SHARED,q->fd,(off_t)mm.offset);
  if(q->map==MAP_FAILED){cleanup(q);return fail("map V3D BO");}
- memcpy(q->map,ll_qpu_kernel,q->code_size);*result=q;return 0;
+ memcpy(q->map,kernel,q->code_size);*result=q;return 0;
+}
+int ll_qpu_create(const char *kernel_path, void **result){return create(kernel_path,0,result);}
+int ll_qpu_create_cached(const char *kernel_path, uint32_t cache_mib, void **result){
+ if(!cache_mib){errno=EINVAL;return fail("resident cache size must be positive");}
+ return create(kernel_path,cache_mib,result);
 }
 void ll_qpu_destroy(void *ctx){cleanup(ctx);}
-int ll_qpu_sgemm(void *ctx,const float *a,size_t al,const float*b,size_t bl,float*c,size_t cl,uint32_t m,uint32_t k,uint32_t n){
+void ll_qpu_cache_stats(void *ctx,uint64_t *hits,uint64_t *hitbytes,uint64_t *usedbytes){
+ struct qpu*q=ctx;if(!q)return;
+ if(hits)*hits=q->cache_hits;
+ if(hitbytes)*hitbytes=q->cache_hit_bytes;
+ if(usedbytes)*usedbytes=q->cache_end-WORKSPACE_BYTES;
+}
+int ll_qpu_sgemm_cached(void *ctx,const float *a,size_t al,const float*b,size_t bl,float*c,size_t cl,uint32_t m,uint32_t k,uint32_t n,uint32_t key){
  struct qpu*q=ctx;
  if(!q||q->failed||!a||!b||!c||m==0||k==0||n==0||!((m<=16 && n%128==0) || (m%32==0 && n%64==0))||m>4096||k>4096||n>4096||
     al!=(size_t)m*k||bl!=(size_t)k*n||cl!=(size_t)m*n){errno=EINVAL;return fail("unsupported QPU matrix size");}
@@ -67,13 +86,34 @@ int ll_qpu_sgemm(void *ctx,const float *a,size_t al,const float*b,size_t bl,floa
  uint32_t pm=m<=16?16:m, rowparts=m<=16?1:2, colparts=8/rowparts;
  size_t pal=(size_t)pm*k,pcl=(size_t)pm*n;
  size_t ao=align4k(q->code_size),bo=align4k(ao+pal*4),co=align4k(bo+bl*4),po=align4k(co+pcl*4),uo=po+8*11*4;
- if(uo+8>q->size){errno=ENOMEM;return fail("QPU workspace size");}
- memcpy(q->map+ao,a,al*4);memset(q->map+ao+al*4,0,(pal-al)*4);
- memcpy(q->map+bo,b,bl*4);memset(q->map+co,0,pcl*4);
+ if(uo+8>WORKSPACE_BYTES){errno=ENOMEM;return fail("QPU workspace size");}
+ // In resident mode transpose each 16-row panel so QPU A reads are contiguous.
+ if(q->packed){
+   float *packed=(float *)(q->map+ao);
+   for(unsigned r=0;r<pm;r+=16)for(unsigned j=0;j<k;j++)for(unsigned i=0;i<16;i++)
+     packed[(size_t)r*k+(size_t)j*16+i]=r+i<m?a[(size_t)(r+i)*k+j]:0.0f;
+ }else{
+   memcpy(q->map+ao,a,al*4);memset(q->map+ao+al*4,0,(pal-al)*4);
+ }
+ // Key 0 always copies current B. Nonzero keys are caller-owned immutable slices.
+ size_t weight_offset=bo;int hit=0;
+ if(key&&q->packed){
+   for(unsigned i=0;i<q->num_cached;i++)if(q->cached[i].key==key){
+     if(q->cached[i].k!=k||q->cached[i].n!=n||q->cached[i].bytes!=bl*4){errno=EINVAL;return fail("resident key reused for different shape");}
+     weight_offset=q->cached[i].offset;hit=1;break;
+   }
+   if(!hit&&q->num_cached<MAX_WEIGHTS&&align4k(q->cache_end+bl*4)<=q->size){
+     weight_offset=q->cache_end;q->cache_end=align4k(weight_offset+bl*4);
+     q->cached[q->num_cached++]=(struct cached_weight){key,k,n,weight_offset,bl*4};
+   }
+ }
+ if(!hit)memcpy(q->map+weight_offset,b,bl*4);
+ else{q->cache_hits++;q->cache_hit_bytes+=bl*4;}
+ memset(q->map+co,0,pcl*4);
  uint32_t params[8][11];
  for(unsigned t=0;t<8;t++){
    unsigned row=t/colparts*(pm/rowparts),col=t%colparts*(n/colparts);
-   uint32_t A[]={pm/rowparts,k,n/colparts,addr(q,ao+(size_t)row*k*4),k*4,addr(q,bo+col*4),n*4,
+   uint32_t A[]={pm/rowparts,k,n/colparts,addr(q,ao+(size_t)row*k*4),k*4,addr(q,weight_offset+col*4),n*4,
                  addr(q,co+((size_t)row*n+col)*4),n*4,0x3f800000,0};
    memcpy(params[t],A,sizeof A);
  }
@@ -91,3 +131,5 @@ int ll_qpu_sgemm(void *ctx,const float *a,size_t al,const float*b,size_t bl,floa
  if(rc){q->failed=1;return fail("wait QPU CSD");}
  memcpy(c,q->map+co,cl*4);return 0;
 }
+
+int ll_qpu_sgemm(void *ctx,const float*a,size_t al,const float*b,size_t bl,float*c,size_t cl,uint32_t m,uint32_t k,uint32_t n){return ll_qpu_sgemm_cached(ctx,a,al,b,bl,c,cl,m,k,n,0);}
