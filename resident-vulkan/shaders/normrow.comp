@@ -21,7 +21,14 @@ void main(){
   vec4 mx4=vec4(-3.402823466e38);uint j=0;
   for(;j+3<cols;j+=4)mx4=max(mx4,vec4(d[a+j],d[a+j+1],d[a+j+2],d[a+j+3]));
   mx=max(max(mx4.x,mx4.y),max(mx4.z,mx4.w));for(;j<cols;j++)mx=max(mx,d[a+j]);
-  for(uint j=0;j<cols;j++){float e=exp(d[a+j]-mx);put(dst,step,secondary,j,e);sum+=e;}
+  vec4 ee=vec4(0.0);j=0;
+  for(;j+3<cols;j+=4){
+   vec4 e=exp(vec4(d[a+j],d[a+j+1],d[a+j+2],d[a+j+3])-vec4(mx));
+   put(dst,step,secondary,j,e.x);put(dst,step,secondary,j+1,e.y);
+   put(dst,step,secondary,j+2,e.z);put(dst,step,secondary,j+3,e.w);ee+=e;
+  }
+  sum=(ee.x+ee.y)+(ee.z+ee.w);
+  for(;j<cols;j++){float e=exp(d[a+j]-mx);put(dst,step,secondary,j,e);sum+=e;}
   inv=1.0/sum;for(uint j=0;j<cols;j++)put(dst,step,secondary,j,d[dst+j*step]*inv);
  }else{
   if(op==1){for(uint j=0;j<cols;j++)sum+=d[a+j];mean=sum/float(cols);}

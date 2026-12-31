@@ -111,3 +111,19 @@ the original generic code. The new independent `strided-smoke.py` checks
 exact transposes for batches 1–3 with both 288/320 padded projections.
 Actual full Pawn batch improved from 4.388 to 4.208s in two runs,
 384-visit search 14.788s, unchanged numerical parity and no throttle.
+
+### Scheduling arithmetic in QPU branch delay slots
+The prefetch kernel now computes its SIMD lane byte displacement once
+per tile and fills the three K-loop branch delay slots with the final
+rotate, multiply/add and accumulation. No new loads and no change to
+accumulation order or K=1 fallback. The current reproducible hashes
+supersede the earlier prefetch hashes above:
+`6e52fdcdb703fb270931497c07d48f7a04904ae1043f37bf90005a5c6a8e7307`;
+`09ef81ce3176bc14c289e001ad05ecd1753afdd051b70f9d6aae6068b1aa84f5`.
+The independent softmax reduction additionally uses four partial sums.
+All shape and batch tests, the three tall projections and all 108
+normalization checks passed; actual 128-board Pawn batches 4.000/3.980s
+(32.16 boards/s), 384-visit searches 13.788/13.904s, same move and
+occupancy, max 3.53e-5 policy logit and 5.01e-6 value logit reference
+difference, no throttle. The interleaved Q/K normalization and fused
+scale/bias softmax prototypes were performance-neutral and not retained.

@@ -44,13 +44,29 @@ def prefetch_pipeline(source):
     branch_end=end+5
     assert lines[end+1].strip()=='lk.b(cond="anyna")'
     issue=lines[i+1:first]; compute=lines[first:end]; branch=lines[end:branch_end]
+    # Byte displacement of each SIMD lane is invariant for both inputs.
+    assert issue[0].strip()=="eidx(r0)" and issue[1].strip()=="shl(r1, r0, 2)"
+    issue=[l.replace("add(r1, r1, reg_A_cur)","add(r1, r2, reg_A_cur)").replace("add(r1, r1, reg_B_cur)","add(r1, r2, reg_B_cur)") for l in issue if l.strip() not in ("eidx(r0)","shl(r1, r0, 2)")]
+    pad0=lines[i][:len(lines[i])-len(lines[i].lstrip())]
+    # r2 is unused in the reviewed kernel; compute once per output tile.
+    prime_offset=[pad0+"eidx(r2)\n",pad0+"shl(r2, r2, 2)\n"]
     def dedent(ls): return [l[4:] if l.strip() else l for l in ls]
-    return "".join(lines[:i]+dedent(issue)+lines[i:i+1]+issue+compute+branch+dedent(compute)+lines[branch_end:])
+    # Schedule the last rotate/multiply-add/add in the three mandatory
+    # branch delay slots. The K flag is set before branching; these
+    # arithmetic instructions do not modify it and run on either path.
+    while compute and not compute[-1].strip(): compute.pop()
+    tail=compute[-1]
+    assert tail.strip()=="fadd(rf15, rf15, r3)"
+    loop_compute=[l.replace("range(1, 16)", "range(1, 15)") for l in compute[:-1]]
+    assert any("range(1, 15)" in l for l in loop_compute)
+    pad=tail[:len(tail)-len(tail.lstrip())]
+    delay=[pad+"rotate(r5rep, r0, -15)\n",pad+"fadd(rf14, rf14, r3).fmul(r3, r5, r4)\n",tail]
+    return "".join(lines[:i]+prime_offset+dedent(issue)+lines[i:i+1]+issue+loop_compute+branch[:2]+delay+dedent(compute)+lines[branch_end:])
 for name,source,sha,symbol in [
     ("overwrite",overwrite,"a1cab929623746fd77c93ea8d64175330cfb02cc00b6289f0eb093c3689b12a7","ll_qpu_contiguous_kernel"),
     ("batched",batch,"d50d01c51ea2cc5b14abf6f148adb98ba4e2bd63ab9a717c8dfb62835a0bdf31","ll_qpu_batched_kernel"),
-    ("prefetch",prefetch_pipeline(overwrite),"1dedb0e47b695d044aa8889ab9c615dec15d29b745d97dec6172fe3af4f6236d","ll_qpu_prefetch_kernel"),
-    ("batch-prefetch",prefetch_pipeline(batch),"42060f18d3ebb283117e07e1c9be565df7eeddee14e01bd5bcae2452ea931d23","ll_qpu_batch_prefetch_kernel")]:
+    ("prefetch",prefetch_pipeline(overwrite),"6e52fdcdb703fb270931497c07d48f7a04904ae1043f37bf90005a5c6a8e7307","ll_qpu_prefetch_kernel"),
+    ("batch-prefetch",prefetch_pipeline(batch),"09ef81ce3176bc14c289e001ad05ecd1753afdd051b70f9d6aae6068b1aa84f5","ll_qpu_batch_prefetch_kernel")]:
     with tempfile.TemporaryDirectory() as tmp:
         file=pathlib.Path(tmp)/"sgemm.py";file.write_text(source)
         spec=importlib.util.spec_from_file_location("sgemm",file);mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
