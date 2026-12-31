@@ -15,6 +15,7 @@ clean:
 
 test: all
 	python3 smoke.py
+	python3 gather-smoke.py
 	python3 shared-smoke.py
 	python3 batch-smoke.py
 	python3 adaptive-smoke.py

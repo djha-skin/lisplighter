@@ -11,9 +11,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "shared-qpu.h"
-#define OPS 11
+#define OPS 12
 #define MAX_DISPATCH 2048
-static const char *names[OPS]={"gemm","element","norm","strided","mean","embedding","normrow","attention","gemm_direct","layout","gemm_regtile"};
+static const char *names[OPS]={"gemm","element","norm","strided","mean","embedding","normrow","attention","gemm_direct","layout","gemm_regtile","gather_rows"};
 typedef struct {
  VkInstance inst;VkPhysicalDevice phys;VkDevice dev;VkQueue queue;uint32_t family;
  VkBuffer buf;VkDeviceMemory mem;float *map;uint32_t words;VkPhysicalDeviceProperties props;
@@ -191,6 +191,13 @@ static int valid_dispatch(Ctx*c,uint32_t op,const uint32_t*p,uint32_t x,uint32_t
    rows=p[2];cols=p[3];if(!rows||!cols||z!=1||p[4]>2)return 0;
    if(p[4]==0)return rows%16==0&&x==(cols+3)/4&&y==rows/16&&fits(c,p[0],rows*cols)&&fits(c,p[1],rows*cols);
    return p[5]&&((p[4]==1&&p[5]>=cols)||(p[4]==2&&p[5]<=cols))&&x==(cols+15)/16&&y==(rows+3)/4&&fits(c,p[0],rows*p[5])&&fits(c,p[1],rows*cols);
+ case 11:
+   rows=p[3];cols=p[4];n=p[5];count=rows*n;
+   if(!rows||!cols||!n||y!=1||z!=1||x!=(count+127)/128||
+      !fits(c,p[0],rows*cols)||!fits(c,p[1],n)||!fits(c,p[2],count))return 0;
+   // A row gather is not in-place: prevent output/input/index overlaps.
+   return (p[2]+count<=p[0]||p[0]+rows*cols<=p[2])&&
+          (p[2]+count<=p[1]||p[1]+n<=p[2]);
  default:return 0;
  }
 }

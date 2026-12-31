@@ -4,7 +4,7 @@
   (:use #:cl)
   (:export #:open-arena #:close-arena #:arena-device #:arena-alloc #:arena-mark
            #:arena-reset #:arena-write #:arena-read #:arena-begin #:arena-end
-           #:arena-dispatch #:arena-qpu-gemm #:arena-qpu-overwrites-p #:arena-qpu-batch-supported-p #:arena-qpu-gemm-batch #:arena-profile #:f32-bits))
+           #:arena-dispatch #:arena-gather-rows #:arena-qpu-gemm #:arena-qpu-overwrites-p #:arena-qpu-batch-supported-p #:arena-qpu-gemm-batch #:arena-profile #:f32-bits))
 (in-package #:lisplighter.resident-vulkan)
 (defstruct arena library handle capacity shared-qpu (cursor 0))
 (cffi:defcfun ("ll_rv_create" %create) :int (dir :string) (mib :uint32) (out :pointer))
@@ -63,7 +63,7 @@
   #-sbcl (cffi:with-foreign-object (p :float)
            (setf (cffi:mem-ref p :float) (float x 1f0)) (cffi:mem-ref p :uint32)))
 (defun arena-dispatch (a op params x &optional (y 1) (z 1))
-  (let ((id (position op '(:gemm :element :norm :strided :mean :embedding :normrow :attention :gemm-direct :layout :gemm-regtile))))
+  (let ((id (position op '(:gemm :element :norm :strided :mean :embedding :normrow :attention :gemm-direct :layout :gemm-regtile :gather-rows))))
     (unless (and id (<= (length params) 16) (every (lambda (v) (typep v '(unsigned-byte 32))) params)
                  (every (lambda (v) (typep v '(integer 1 65535))) (list x y z)))
       (error "Invalid resident operation ~A ~S ~S" op params (list x y z)))
@@ -84,3 +84,14 @@ kernel and begin the next Vulkan segment after completion. A must be
 (defun arena-qpu-gemm-batch (arena a b c m k n batch)
   (unless (arena-qpu-batch-supported-p arena) (error "No shared batched QPU kernel"))
   (checked (%qpu-gemm-batch (arena-handle arena) a b c m k n batch)))
+
+(defun arena-gather-rows (a source indices output rows cols output-cols)
+  "Gather the same arbitrary last-axis indices independently from each row.
+Indices are a resident vector of exact nonnegative integer FP32 values;
+out-of-range indices produce zero (useful for sparse/optional gathers).
+Output must not overlap source or indices."
+  (check-type rows (integer 1 *))
+  (check-type cols (integer 1 *))
+  (check-type output-cols (integer 1 *))
+  (arena-dispatch a :gather-rows (list source indices output rows cols output-cols)
+                  (ceiling (* rows output-cols) 128)))
