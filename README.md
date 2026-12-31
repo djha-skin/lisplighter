@@ -55,3 +55,11 @@ Reference validation on the local Leela 82.58M-weight model:
 all 795 operators, two deterministic numerical inputs, policy maximum
 absolute errors 3.82e-6 (BLAS) and 6.32e-6 (Intel UHD620 Vulkan).
 WDL max absolute errors below 1.8e-6. No model weights included.
+
+On a quiet Pi 4, the synthetic complete 82.58M Leela reference forward
+passes fell from 15.61/15.47 s (original Vulkan) to 8.24/8.08 s (native
+QPU hybrid), 5.72/5.60 s (padded skinny QPU scheduling), and **3.05/2.91 s**
+after specializing contiguous FP32 broadcasting, transpose and row
+normalization. All outputs preserve the same independent-reference
+errors. The synthetic inputs test numerical parity, not playing strength.
+The optional QPU backend is documented under qpu-backend/README.md.
