@@ -56,3 +56,8 @@
   :perform (test-op (o c)
              (declare (ignore o c))
              (uiop:symbol-call :lisplighter.graph-tests :run-tests)))
+
+(asdf:defsystem "lisplighter/graph-qpu"
+  :description "Optional VideoCore VI direct-QPU FP32 GEMM with explicit shape fallback"
+  :depends-on ("lisplighter/graph-vulkan")
+  :components ((:file "src/graph-qpu")))
