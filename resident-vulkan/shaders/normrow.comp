@@ -4,29 +4,31 @@
 layout(local_size_x=64) in;
 layout(set=0,binding=0,std430) buffer Arena {float d[];};
 layout(push_constant) uniform P {uint p[16];};
-uint output_index(uint row,uint j,uint cols){
- uint mode=p[8];
- if(mode==1)return p[3]+(row/16)*cols*16+j*16+row%16;
- if(mode==2)return p[3]+(row/p[10])*p[10]*cols+j*p[10]+row%p[10];
- return p[3]+row*cols+j;
-}
-void put(uint row,uint j,uint cols,float v){
- d[output_index(row,j,cols)]=v;
- if(p[8]==3)d[p[9]+(row/16)*cols*16+j*16+row%16]=v;
+void put(uint dst,uint step,uint secondary,uint j,float v){
+ d[dst+j*step]=v;
+ if(p[8]==3)d[secondary+j*16u]=v;
 }
 void main(){
  uint row=gl_GlobalInvocationID.x;if(row>=p[7])return;
  uint a=p[0]+row*p[4],g=p[1],b=p[2],c=p[3],cols=p[4],op=p[5];
+ uint dst=c+row*cols,step=1,secondary=0;
+ if(p[8]==1){dst=c+(row/16)*cols*16+row%16;step=16;}
+ else if(p[8]==2){uint block=p[10];dst=c+(row/block)*block*cols+row%block;step=block;}
+ else if(p[8]==3){secondary=p[9]+(row/16)*cols*16+row%16;}
  float sum=0.0,mean=0.0,inv=0.0;
  if(op==2){
   float mx=-3.402823466e38;
-  for(uint j=0;j<cols;j++)mx=max(mx,d[a+j]);
-  for(uint j=0;j<cols;j++){float e=exp(d[a+j]-mx);put(row,j,cols,e);sum+=e;}
-  inv=1.0/sum;for(uint j=0;j<cols;j++)put(row,j,cols,d[output_index(row,j,cols)]*inv);
+  vec4 mx4=vec4(-3.402823466e38);uint j=0;
+  for(;j+3<cols;j+=4)mx4=max(mx4,vec4(d[a+j],d[a+j+1],d[a+j+2],d[a+j+3]));
+  mx=max(max(mx4.x,mx4.y),max(mx4.z,mx4.w));for(;j<cols;j++)mx=max(mx,d[a+j]);
+  for(uint j=0;j<cols;j++){float e=exp(d[a+j]-mx);put(dst,step,secondary,j,e);sum+=e;}
+  inv=1.0/sum;for(uint j=0;j<cols;j++)put(dst,step,secondary,j,d[dst+j*step]*inv);
  }else{
   if(op==1){for(uint j=0;j<cols;j++)sum+=d[a+j];mean=sum/float(cols);}
-  sum=0.0;for(uint j=0;j<cols;j++){float x=d[a+j]-mean;sum+=x*x;}
+  vec4 ss=vec4(0.0);uint j=0;
+  for(;j+3<cols;j+=4){vec4 x=vec4(d[a+j],d[a+j+1],d[a+j+2],d[a+j+3])-vec4(mean);ss+=x*x;}
+  sum=(ss.x+ss.y)+(ss.z+ss.w);for(;j<cols;j++){float x=d[a+j]-mean;sum+=x*x;}
   inv=inversesqrt(sum/float(cols)+uintBitsToFloat(p[6]));
-  for(uint j=0;j<cols;j++)put(row,j,cols,(d[a+j]-mean)*inv*d[g+j]+(op==1?d[b+j]:0.0));
+  for(uint j=0;j<cols;j++)put(dst,step,secondary,j,(d[a+j]-mean)*inv*d[g+j]+(op==1?d[b+j]:0.0));
  }
 }

@@ -94,3 +94,13 @@ legal move, batch occupancy, no thermal throttle. The simple 4× loop
 unroll was marginal; tile-major B and more row partitions were slower
 for a full batch. A 16-thread matrix variant and a more aggressive
 pipeline variant failed small numerical tests and were discarded.
+
+### Row reduction and layout address hoisting
+Four independent partial sums for RMS variance and four-way max for
+softmax shorten dependency chains. The packed row destination base and
+stride are invariant and are now calculated outside the loops.
+`normrow-smoke.py` tests 108 combinations of operator, layout and
+odd/even widths against independent NumPy, including the duplicate
+packed output. The actual 128-board Pawn graph dropped to 4.484s
+(4.388s with the Scruffy equal-stride residual add shortcut), with
+policy error 3.53e-5, value error 3.82e-6 and no thermal throttling.
