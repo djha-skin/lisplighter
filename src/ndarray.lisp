@@ -137,6 +137,16 @@
               (setf (aref out (the fixnum (+ offset (the fixnum (* j rows)) i)))
                     (aref in (the fixnum (+ src j))))))))))
   out)
+(defun last-axis-rotation-start (permutation identity)
+  "Recognize a preserved prefix followed by moving one axis to the end.
+Flatten the contiguous suffix as the second dimension of a matrix transpose."
+  (let ((pivot (position-if-not #'identity
+                  (mapcar #'= permutation identity))))
+    (when (and pivot
+               (equal permutation (append (subseq identity 0 pivot)
+                                          (subseq identity (1+ pivot))
+                                          (list pivot))))
+      pivot)))
 (defun nd-transpose (a perm)
   (let* ((shape (ndarray-shape a)) (v (ndarray-data a))
          (rank (length shape)) (identity (loop for i below rank collect i))
@@ -144,11 +154,12 @@
     (unless (equal (sort (copy-list permutation) #'<) identity) (bad "Invalid permutation ~S" perm))
     (when (equal permutation identity) (return-from nd-transpose a))
     (let* ((d (mapcar (lambda (i) (nth i shape)) permutation)) (old (strides shape))
-           (out (data-like a (length v))))
-      (cond ((and (>= rank 2) (typep v '(simple-array single-float (*)))
-                  (equal permutation (append (butlast identity 2) (reverse (last identity 2)))))
-             (destructuring-bind (rows cols) (last shape 2)
-               (f32-transpose-last-two v out (product (butlast shape 2)) rows cols)))
+           (out (data-like a (length v)))
+           (pivot (and (typep v '(simple-array single-float (*)))
+                       (last-axis-rotation-start permutation identity))))
+      (cond (pivot
+             (f32-transpose-last-two v out (product (subseq shape 0 pivot))
+                                     (nth pivot shape) (product (nthcdr (1+ pivot) shape))))
             (t (let* ((suffix (loop for i downfrom (1- rank) to 0
                                     while (= (nth i permutation) i) count t))
                       (prefix (- rank suffix))
