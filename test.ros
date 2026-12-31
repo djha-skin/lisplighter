@@ -7,4 +7,7 @@ exec ros -Q -- $0 "$@"
 (asdf:load-asd (merge-pathnames "lisplighter.asd" (uiop:pathname-directory-pathname *load-truename*)))
 (defun main (&rest argv)
   (declare (ignore argv))
-  (asdf:test-system "lisplighter"))
+  (asdf:test-system "lisplighter")
+  (asdf:test-system "lisplighter/onnx-tests")
+  (asdf:test-system "lisplighter/graph-tests")
+  (values))

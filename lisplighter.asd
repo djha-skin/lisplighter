@@ -34,3 +34,25 @@
   :perform (test-op (o c)
              (declare (ignore o c))
              (uiop:symbol-call :lisplighter.onnx-tests :run-tests)))
+
+(asdf:defsystem "lisplighter/graph"
+  :description "Contiguous typed N-D tensor reference inference for ONNX graphs"
+  :depends-on ("lisplighter/onnx")
+  :components ((:file "src/ndarray") (:file "src/graph")))
+
+(asdf:defsystem "lisplighter/blas"
+  :description "Optional CBLAS FP32 matrix backend; explicit LP64 or ILP64 ABI"
+  :depends-on ("lisplighter/graph" "cffi")
+  :components ((:file "src/blas")))
+
+(asdf:defsystem "lisplighter/graph-vulkan"
+  :description "Vulkan FP32 backend for contiguous graph matrices"
+  :depends-on ("lisplighter/graph" "lisplighter/vulkan")
+  :components ((:file "src/graph-vulkan")))
+
+(asdf:defsystem "lisplighter/graph-tests"
+  :depends-on ("lisplighter/graph")
+  :components ((:file "tests/graph-test"))
+  :perform (test-op (o c)
+             (declare (ignore o c))
+             (uiop:symbol-call :lisplighter.graph-tests :run-tests)))

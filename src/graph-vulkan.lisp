@@ -1,0 +1,22 @@
+;;;; Synchronous FP32 offset-aware graph backend. No conversions or fallback.
+(defpackage #:lisplighter.graph-vulkan
+  (:use #:cl)
+  (:export #:make-sgemm #:with-vulkan-sgemm))
+(in-package #:lisplighter.graph-vulkan)
+(defun make-sgemm (device &key (kernel :tiled))
+  (lambda (a ao b bo c co m k n)
+    (unless (and (<= (+ ao (* m k)) (length a))
+                 (<= (+ bo (* k n)) (length b))
+                 (<= (+ co (* m n)) (length c)))
+      (error "Graph matrix slice out of bounds"))
+    (cffi:with-pointer-to-vector-data (ap a)
+      (cffi:with-pointer-to-vector-data (bp b)
+        (cffi:with-pointer-to-vector-data (cp c)
+          (lisplighter.vulkan::dispatch-matmul
+           kernel (lisplighter.vulkan::open-handle device)
+           (cffi:inc-pointer ap (* 4 ao)) (cffi:inc-pointer bp (* 4 bo))
+           (cffi:inc-pointer cp (* 4 co)) m k n))))))
+(defmacro with-vulkan-sgemm ((device path &key (kernel :tiled)) &body body)
+  `(lisplighter.vulkan:with-device (,device ,path)
+     (let ((lisplighter.ndarray:*sgemm* (make-sgemm ,device :kernel ,kernel)))
+       ,@body)))
