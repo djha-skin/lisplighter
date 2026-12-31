@@ -1,7 +1,5 @@
 ;;;; Generic differentiable neural layers; CPU reference first, backend injectable.
 (in-package #:lisplighter)
-(export '(add-row-bias dense relu2-tensor swish-tensor mish-tensor
-          layer-norm slice-columns concat-columns attention-head multihead-attention))
 
 (defun dense (a weights bias &key (matmul-fn #'matmul))
   "A rank-two row batch times INPUT×OUTPUT weights, plus one bias row."

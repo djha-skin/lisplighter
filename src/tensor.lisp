@@ -5,6 +5,10 @@
   (:export #:tensor #:tensor-data #:tensor-grad #:leaf #:matrix #:*record-gradients*
            #:add #:scale #:matmul #:transpose #:tanh-tensor #:softmax-rows
            #:sum-rows #:gather-rows #:backward! #:sgd!
+           #:add-row-bias #:dense #:relu2-tensor #:swish-tensor #:mish-tensor
+           #:layer-norm #:slice-columns #:concat-columns #:attention-head #:multihead-attention
+           #:sparse-affine #:make-sparse-state #:sparse-state-shift #:sparse-state-data
+           #:sparse-feature-delta #:sparse-state-features #:sparse-state-refresh
            #:hadamard #:sigmoid-tensor #:rnn-step #:rnn-step-batch #:gru-step #:recurrent-fold #:recurrent-fold-batch))
 (in-package #:lisplighter)
 (defvar *record-gradients* t)

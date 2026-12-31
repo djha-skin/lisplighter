@@ -1,0 +1,12 @@
+#!/bin/sh
+#|-*- mode:lisp -*-|#
+#|
+exec ros -Q -- $0 "$@"
+|#
+(require :asdf)
+(asdf:load-asd (merge-pathnames "lisplighter.asd" (uiop:pathname-directory-pathname *load-truename*)))
+(asdf:load-system "lisplighter/onnx")
+(defun main (&rest argv)
+  (if argv (lisplighter.onnx:graph-summary (lisplighter.onnx:read-graph (first argv)))
+      (asdf:test-system "lisplighter/onnx-tests"))
+  (values))

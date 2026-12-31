@@ -26,3 +26,14 @@ and gradient parity. No GPU is needed to load or test the CPU system.
 The code is derived from the existing Scruffy experiments, preserving
 their CPU semantics while moving general operations into a separate
 library. Scruffy is an application of LispLighter, not a dependency.
+
+## ONNX reference model loader
+
+The optional `lisplighter/onnx` system streams protobuf graph metadata
+and decodes raw FP32 and integer initializers on demand. It is not yet
+an operator runtime. Inspect a local model without loading every weight:
+
+```sh
+./inspect-onnx.ros path/to/model.onnx
+./inspect-onnx.ros # independent binary fixture test
+```

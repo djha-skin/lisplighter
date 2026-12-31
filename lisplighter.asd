@@ -1,6 +1,6 @@
 (asdf:defsystem "lisplighter"
   :description "Common Lisp tensor operations, autodiff and neural-network layers"
-  :version "0.1.0-dev"
+  :version "0.1.0"
   :depends-on ("array-operations")
   :serial t
   :components ((:file "src/tensor") (:file "src/layers"))
@@ -22,3 +22,15 @@
   :perform (test-op (o c)
              (declare (ignore o c))
              (uiop:symbol-call :lisplighter.tests :run-tests)))
+
+(asdf:defsystem "lisplighter/onnx"
+  :description "Read-only ONNX protobuf graph metadata and raw initializer tensors"
+  :depends-on ("lisplighter" "babel")
+  :components ((:file "src/onnx")))
+
+(asdf:defsystem "lisplighter/onnx-tests"
+  :depends-on ("lisplighter/onnx")
+  :components ((:file "tests/onnx-test"))
+  :perform (test-op (o c)
+             (declare (ignore o c))
+             (uiop:symbol-call :lisplighter.onnx-tests :run-tests)))

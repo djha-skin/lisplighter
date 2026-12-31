@@ -1,8 +1,6 @@
 ;;;; Generic binary sparse affine layer, independent of chess.
 (in-package #:lisplighter)
 
-(export '(sparse-affine make-sparse-state sparse-state-shift sparse-state-data
-          sparse-feature-delta sparse-state-features sparse-state-refresh))
 
 (defun canonical-feature-set (features rows)
   ;; A sorted SET, not a multiset; reject malformed IDs/duplicates explicitly.
