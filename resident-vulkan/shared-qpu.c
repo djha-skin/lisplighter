@@ -17,11 +17,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-struct SharedQpu {int fd;uint32_t arena_handle,arena_va,words,code_handle,code_va;unsigned char *code;int failed;uint64_t calls,macs;double prepare,submit,wait;};
+typedef struct {uint32_t m,k,n,batch,calls;double wait;} ShapeTiming;
+struct SharedQpu {ShapeTiming shapes[128];uint32_t nshape;int fd;uint32_t arena_handle,arena_va,words,code_handle,code_va;unsigned char *code;int failed;uint64_t calls,macs;double prepare,submit,wait;};
 static _Thread_local char message[256];
 const char *ll_sq_error(void){return message;}
 static int fail(const char*s){snprintf(message,sizeof message,"%s: %s",s,strerror(errno));return -1;}
 static double tick(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
+static void record_shape(SharedQpu*q,uint32_t m,uint32_t k,uint32_t n,uint32_t batch,double wait){
+ unsigned i=0;for(;i<q->nshape;i++){ShapeTiming *t=&q->shapes[i];if(t->m==m&&t->k==k&&t->n==n&&t->batch==batch)break;}
+ if(i==q->nshape){if(i>=128)return;q->nshape++;q->shapes[i]=(ShapeTiming){m,k,n,batch,0,0};}q->shapes[i].calls++;q->shapes[i].wait+=wait;
+}
 static void close_handle(int fd,uint32_t handle){if(handle){struct drm_gem_close c={.handle=handle};ioctl(fd,DRM_IOCTL_GEM_CLOSE,&c);}}
 void ll_sq_destroy(SharedQpu*q){
  if(!q)return;
@@ -81,9 +86,9 @@ int ll_sq_gemm(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uint32_t 
  if(ioctl(q->fd,DRM_IOCTL_V3D_SUBMIT_CSD,&s)){q->failed=1;return fail("submit shared QPU");}
  double t2=tick();struct drm_v3d_wait_bo w={.handle=q->arena_handle,.timeout_ns=5000000000ULL};int rc;do{rc=ioctl(q->fd,DRM_IOCTL_V3D_WAIT_BO,&w);}while(rc&&errno==EINTR);
  if(rc){q->failed=1;return fail("wait shared QPU");}
- q->calls++;q->macs+=(uint64_t)m*k*n;q->prepare+=t1-t0;q->submit+=t2-t1;q->wait+=tick()-t2;return 0;
+ q->calls++;q->macs+=(uint64_t)m*k*n;q->prepare+=t1-t0;q->submit+=t2-t1;double elapsed=tick()-t2;q->wait+=elapsed;record_shape(q,m,k,n,1,elapsed);return 0;
 }
-void ll_sq_profile(SharedQpu*q){if(q)printf("SHARED_QPU calls=%llu MACs=%llu prep=%.6f submit=%.6f wait=%.6f\n",(unsigned long long)q->calls,(unsigned long long)q->macs,q->prepare,q->submit,q->wait);}
+void ll_sq_profile(SharedQpu*q){if(q)for(unsigned i=0;i<q->nshape;i++){ShapeTiming *t=&q->shapes[i];printf("QPU_SHAPE %u %u %u %u calls=%u wait=%.6f\n",t->m,t->k,t->n,t->batch,t->calls,t->wait);}if(q)printf("SHARED_QPU calls=%llu MACs=%llu prep=%.6f submit=%.6f wait=%.6f\n",(unsigned long long)q->calls,(unsigned long long)q->macs,q->prepare,q->submit,q->wait);}
 
 int ll_sq_gemm_batch(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uint32_t k,uint32_t n,uint32_t batch){
  uint64_t al=(uint64_t)m*k,bl=(uint64_t)k*n,cl=(uint64_t)m*n;
@@ -104,5 +109,5 @@ int ll_sq_gemm_batch(SharedQpu*q,uint32_t a,uint32_t b,uint32_t c,uint32_t m,uin
  if(ioctl(q->fd,DRM_IOCTL_V3D_SUBMIT_CSD,&s)){q->failed=1;return fail("submit batched QPU");}
  double t2=tick();struct drm_v3d_wait_bo w={.handle=q->arena_handle,.timeout_ns=5000000000ULL};int rc;do{rc=ioctl(q->fd,DRM_IOCTL_V3D_WAIT_BO,&w);}while(rc&&errno==EINTR);
  if(rc){q->failed=1;return fail("wait batched QPU");}
- q->calls++;q->macs+=(uint64_t)m*k*n*batch;q->prepare+=t1-t0;q->submit+=t2-t1;q->wait+=tick()-t2;return 0;
+ q->calls++;q->macs+=(uint64_t)m*k*n*batch;q->prepare+=t1-t0;q->submit+=t2-t1;double elapsed=tick()-t2;q->wait+=elapsed;record_shape(q,m,k,n,batch,elapsed);return 0;
 }

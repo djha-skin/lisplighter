@@ -147,3 +147,14 @@ arbitrary strided fallback remains). Exact transpose and matrix smoke
 tests, independent element checks and the actual search all pass.
 128-board measured 3.312/3.224s, 384-visit search 11.652s. Fixed-width
 specialization was less compelling and is not required by the library.
+
+### Shape-level QPU profile
+The shared GPU profiler additionally reports aggregate wait time and calls
+for each distinct matrix shape and batch size (bounded to 128 distinct
+shapes). With the 128-board Pawn workload the dominant matrix wait times
+were 8192×96×384 (0.448s), 8192×96×288 (0.334s), 8192×192×96 (0.219s), and
+8192×96×96 (0.113s). A 32-row paired-panel alternative sharing one B vector
+passed numerical checks but did not beat the existing kernel: 3.536s
+without prefetch, 3.424s with a bounded triple, 3.236/3.248s with interleaved
+loads, compared to 3.224s for the existing full graph. No paired kernel
+is included. This profile is useful for prioritizing later GPU research.
